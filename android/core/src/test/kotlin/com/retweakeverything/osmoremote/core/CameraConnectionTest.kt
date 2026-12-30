@@ -143,21 +143,6 @@ class CameraConnectionTest {
         mgr.disconnect()
     }
 
-    @Test fun wakeFallsBackToTheSettingsLink() = runTest {
-        for (works in listOf(true, false)) {
-            val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; wakesOverLink = works }
-            val mgr = CameraConnectionManager({ FakeRoute({ fake }, network = fake.wifi) }, InMemoryPairingStore(), backgroundScope, wakeConfirmMs = 3_000, linkSettleMs = 200)
-            mgr.connect(device)
-            withTimeout(5_000) { mgr.ready.first { it } }
-            mgr.sleep()
-            withTimeout(2_000) { mgr.status.first { it?.sleeping == true } }
-            val woke = try { mgr.wake(); true } catch (_: CommandException) { false }
-            assertEquals(works, woke)
-            assertEquals("the remote must come back either way", true, withTimeout(5_000) { mgr.ready.first { it } })
-            mgr.disconnect()
-        }
-    }
-
     @Test fun wakeIsANoOpWhenAwake() = runTest {
         val fake = FakeCameraTransport(backgroundScope)
         val route = FakeRoute({ fake })

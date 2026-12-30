@@ -87,8 +87,6 @@ class FakeCameraTransport(
 
     /** DJI app protocol (DUML). [params] holds the 02/8E parameters this camera knows. */
     var appProtocol = false
-    /** Unknown for an Action 4; an Osmo Nano does this. */
-    var wakesOverLink = false
     /** As on the real camera, a link answers either R SDK or the app protocol. */
     private var onAppLink = false
     var appLinksOpened = 0
@@ -130,7 +128,6 @@ class FakeCameraTransport(
 
     private fun handleDuml(f: DumlFrame) {
         // Observed on an Action 4: Bluetooth answers pairing, Wi-Fi details and 02/8E, refuses the clock, ignores the rest.
-        if (wakesOverLink && f.cmdSet == 0x53 && f.cmdId == 0x10) sleeping = false
         if (!appProtocol || sleeping) return
         when {
             f.cmdSet == 0x07 || (f.cmdSet == 0x02 && f.cmdId == 0x8E) -> answerDuml(f) { emitChunked(it) }

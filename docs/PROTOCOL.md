@@ -212,8 +212,8 @@ Related discussion: [DJI issue #24](https://github.com/dji-sdk/Osmo-GPS-Controll
 
 - `0x00/0x1A` with `00` over the link while asleep: no reply.
 - DUML commands over the link (the camera accepts a DJI Mimo style DUML
-  session, but the Osmo Nano's wake command `0x53/0x10` does nothing on the
-  Action 5 Pro).
+  session, but the Osmo Nano's wake command `0x53/0x10` wakes neither the
+  Action 5 Pro nor the Action 4).
 
 ## Sources
 
