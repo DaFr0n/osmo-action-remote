@@ -143,6 +143,17 @@ class CameraConnectionTest {
         mgr.disconnect()
     }
 
+    @Test fun aPluggedInRelayDoesTheWaking() = runTest {
+        val used = mutableListOf<String>()
+        fun waker(name: String) = object : CameraWaker { override suspend fun wake(device: CameraDevice) { used += name } }
+        var pluggedIn = false
+        val waker = RelayFirstWaker({ pluggedIn }, waker("relay"), waker("phone"))
+        waker.wake(device)
+        pluggedIn = true
+        waker.wake(device)
+        assertEquals(listOf("phone", "relay"), used)
+    }
+
     @Test fun wakeIsANoOpWhenAwake() = runTest {
         val fake = FakeCameraTransport(backgroundScope)
         val route = FakeRoute({ fake })

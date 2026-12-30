@@ -6,6 +6,19 @@ interface CameraWaker {
 }
 
 /**
+ * Wakes with [relay] when it is plugged in, otherwise with [phone]. The camera
+ * ignores a phone's broadcast, so an ESP32 on USB helps out for just this while
+ * everything else stays on the phone's own Bluetooth.
+ */
+class RelayFirstWaker(
+    private val relayPluggedIn: () -> Boolean,
+    private val relay: CameraWaker,
+    private val phone: CameraWaker,
+) : CameraWaker {
+    override suspend fun wake(device: CameraDevice) = (if (relayPluggedIn()) relay else phone).wake(device)
+}
+
+/**
  * One way of reaching the camera. Every route speaks the same R SDK bytes and
  * sends the same wake payload; only the radio doing it differs (the phone's
  * Bluetooth, or an ESP32 relay on USB). The rest of the app never asks which

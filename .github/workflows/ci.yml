@@ -54,3 +54,10 @@ jobs:
         env:
           INSTALL_DEPS: "1"
         run: firmware/build.sh
+
+      - name: Upload relay images
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: osmo-bridge-firmware
+          path: firmware/dist/
+          if-no-files-found: error

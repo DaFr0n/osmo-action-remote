@@ -112,8 +112,9 @@ feature behaves the same on both routes.
    [esptool-js](https://espressif.github.io/esptool-js/) web flasher, an
    Android flasher app over USB OTG, or `esptool`. The app links to the
    download and the instructions from the Connect screen.
-3. **Plug it into the phone**, open the app, choose **ESP32 on USB** on the
-   Connect screen, and pair once on the camera.
+3. **Plug it into the phone**. With **Phone Bluetooth** on the Connect screen
+   the app uses it for Wake only, which keeps presets working. Choose **ESP32 on
+   USB** to send everything through it, and pair once on the camera.
 4. **Update the camera firmware** to 01.04.08.10 or later if it is older
    (DJI Mimo app). Older firmware ignores the wake broadcast.
 
