@@ -140,7 +140,7 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
     if (confirmAll) AlertDialog(
         onDismissRequest = { confirmAll = false },
         title = { Text("Save all presets to the camera?") },
-        text = { Text("This deletes what the camera has in ${presets.map { it.slot }.filter { it != 0 }.distinct().sorted().joinToString(", ") { "C$it" }}. The old ones are removed first. It takes a few minutes. Keep the app open and the camera on.") },
+        text = { Text("This deletes what the camera has in ${presets.map { it.slot }.filter { it != 0 }.distinct().sorted().joinToString(", ") { "C$it" }}. The old ones are removed first. It takes about a minute, or a few if the camera needs a second try. Keep the app open and the camera on.") },
         confirmButton = { TextButton(onClick = { confirmAll = false; vm.saveAllToCamera() }) { Text("Save all") } },
         dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Cancel") } },
     )

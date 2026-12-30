@@ -70,7 +70,7 @@ class DumlSession(
      * user has to accept on the camera.
      */
     suspend fun pair(onApprovalNeeded: () -> Unit) {
-        request(DumlCommands.openSession(), attempts = 1)
+        request(DumlCommands.openSession(), attempts = 1, timeoutMs = 300) // an Action 4 never answers this
         val reply = request(DumlCommands.pair(identity), attempts = 3, timeoutMs = 4_000)
             ?: throw CommandException("the camera does not answer on the settings link")
         when (val code = reply.getOrNull(1)?.toInt() ?: -1) {

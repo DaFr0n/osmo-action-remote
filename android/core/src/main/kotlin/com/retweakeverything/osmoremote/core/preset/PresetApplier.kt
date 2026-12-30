@@ -121,7 +121,7 @@ class PresetApplier(private val channel: SettingsChannel) {
         for (r in alternatives) {
             var code = codeOf(r)
             var tries = 1
-            while (code == DumlCommands.TRY_AGAIN && tries++ < 3) { delay(RETRY_MS); code = codeOf(r) }
+            while (code == DumlCommands.TRY_AGAIN && tries++ < 5) { delay(RETRY_MS); code = codeOf(r) }
             if (code == 0) { results += SettingResult(name, true, value); return }
             problem = code?.let { DumlCommands.refusal(it) } ?: "no answer"
         }

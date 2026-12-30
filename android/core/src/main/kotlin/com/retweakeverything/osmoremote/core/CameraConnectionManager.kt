@@ -412,57 +412,122 @@ class CameraConnectionManager(
     }
 
     /**
-     * Sends and stores every preset that has a slot, one after the other. A
-     * preset that fails does not stop the rest, unless the camera is gone.
+     * Sends and stores every preset that has a slot. All of them go over one
+     * connection where the camera allows it, and every slot is then loaded and
+     * compared. Whatever fails is done again on a connection of its own, which is
+     * slower but known to work.
      */
-    suspend fun storeAll(presets: List<Preset>, clock: CameraClock? = null, progress: (Preset) -> Unit = {}, prompt: (String) -> Unit): List<Pair<Preset, List<SettingResult>>> = buildList {
-        for (p in presets.filter { it.slot in 1..5 }.distinctBy { it.slot }.sortedBy { it.slot }) {
+    suspend fun storeAll(presets: List<Preset>, clock: CameraClock? = null, progress: (Preset) -> Unit = {}, prompt: (String) -> Unit): List<Pair<Preset, List<SettingResult>>> {
+        val all = presets.filter { it.slot in 1..5 }.distinctBy { it.slot }.sortedBy { it.slot }
+        val sent = mutableMapOf<Int, List<SettingResult>>()
+        val checks = mutableMapOf<Int, List<SettingResult>>()
+        try {
+            while (ready.value) {
+                val rest = all.filter { it.slot !in sent }
+                if (rest.isEmpty()) break
+                storeTogether(rest, clock.takeIf { sent.isEmpty() }, sent, checks, progress, prompt)
+            }
+        } catch (e: CommandException) {
+            logger.log("saving together stopped: ${e.message}")
+        }
+
+        val again = all.filter { p -> sent[p.slot]?.let { stored(p, it) } != true || checks[p.slot]?.isEmpty() != true }
+        for (p in again) {
+            if (!ready.value) break
+            logger.log("C${p.slot} again, on its own")
             progress(p)
-            val results = try {
-                applyPreset(p, clock.takeIf { isEmpty() }, store = true, prompt)
+            checks.remove(p.slot)
+            sent[p.slot] = try {
+                applyPreset(p, clock.takeIf { sent.isEmpty() }, store = true, prompt)
             } catch (e: CommandException) {
                 listOf(SettingResult("Save to C${p.slot}", false, e.message ?: "failed"))
             }
-            add(p to results)
-            if (!ready.value) break
         }
-        val stored = filter { (p, r) -> r.any { it.name == "Save to C${p.slot}" && it.ok } }.map { it.first }
-        if (stored.isEmpty() || !ready.value) return@buildList
-        val differences = try { checkSlots(stored, prompt) } catch (e: CommandException) { logger.log("slots not checked: ${e.message}"); return@buildList }
-        forEachIndexed { i, (p, r) -> differences[p.slot]?.let { this[i] = p to r + it } }
+        val unchecked = again.filter { p -> sent[p.slot]?.let { stored(p, it) } == true }
+        if (unchecked.isNotEmpty() && ready.value) {
+            try { withAppLink(prompt, overWifi = true) { d -> checkSlots(d, unchecked, checks) } } catch (e: CommandException) { logger.log("slots not checked: ${e.message}") }
+        }
+        return all.map { p -> p to (sent[p.slot] ?: listOf(SettingResult("Save to C${p.slot}", false, "the camera is gone"))) + checks[p.slot].orEmpty() }
     }
 
-    /** Loads each slot in turn and compares it with its preset. Ends on the lowest slot. */
-    private suspend fun checkSlots(presets: List<Preset>, prompt: (String) -> Unit): Map<Int, List<SettingResult>> = withAppLink(prompt, overWifi = true) { d ->
+    private fun stored(p: Preset, results: List<SettingResult>) = results.any { it.name == "Save to C${p.slot}" && it.ok }
+
+    /** Stores as many of [presets] as one connection allows, at least the first, and adds them to [sent] and [checks]. */
+    private suspend fun storeTogether(
+        presets: List<Preset>, clock: CameraClock?, sent: MutableMap<Int, List<SettingResult>>, checks: MutableMap<Int, List<SettingResult>>,
+        progress: (Preset) -> Unit, prompt: (String) -> Unit,
+    ) {
+        requireIdle()
+        val first = presets.first()
+        if (status.value?.modeCode != first.mode.code || status.value?.customMode != 0) setMode(first.mode)
+        withAppLink(prompt, overWifi = true) { d ->
+            var mode = first.mode
+            val done = mutableListOf<Preset>()
+            for (p in presets) {
+                if (p != first) {
+                    // Also needed within one mode: it leaves the slot that was just saved.
+                    val code = d.request(DumlCommands.mode(p.mode.code), attempts = 1)?.firstOrNull()?.toInt()?.and(0xFF)
+                    if (code != 0 && p.mode != mode) break // the next connection switches the usual way
+                    delay(MODE_SETTLE_MS)
+                    mode = p.mode
+                }
+                progress(p)
+                val results = PresetApplier(d).apply(p)
+                var problem = storeSlot(d, p.slot, load = false)
+                val list = d.reported(SLOT_LIST)
+                val storedMode = list?.let { DumlCommands.slotMode(it, p.slot) }
+                if (problem == null && storedMode != null && storedMode != p.mode.code) problem = "the camera saved another mode"
+                sent[p.slot] = results + SettingResult("Save to C${p.slot}", problem == null, problem ?: if (storedMode != null) CONFIRMED else "accepted, check it on the camera")
+                if (problem == null) done += p
+            }
+            if (clock != null) sendClock(d, clock).let { sent[first.slot] = sent.getValue(first.slot) + SettingResult("Date and time", it == null, it ?: "set from this phone") }
+            checkSlots(d, done, checks)
+        }
+    }
+
+    /** Loads each slot in turn, compares it with its preset and adds any differences to [into]. Ends on the lowest slot. */
+    private suspend fun checkSlots(d: SettingsChannel, presets: List<Preset>, into: MutableMap<Int, List<SettingResult>>) {
         listOf("cam_image_effect", "cam_expo_param").forEachIndexed { i, name -> d.request(DumlCommands.subscribe(name, SLOT_LIST_ID + 1 + i), attempts = 1, timeoutMs = 500) }
-        presets.sortedByDescending { it.slot }.associate { p ->
+        for (p in presets.sortedByDescending { it.slot }) {
             logger.log("---- checking C${p.slot} ----")
             val code = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, p.slot, SLOT_LOAD), attempts = 1, timeoutMs = 4_000)?.firstOrNull()?.toInt()?.and(0xFF)
-            delay(SLOT_LOAD_MS)
-            p.slot to if (code == 0) PresetApplier(d).differences(p).map { SettingResult("C${p.slot} kept another value", false, it) }
-            else listOf(SettingResult("Check of C${p.slot}", false, "the camera did not load it"))
+            if (code != 0) { into[p.slot] = listOf(SettingResult("Check of C${p.slot}", false, "the camera did not load it")); continue }
+            // The third byte of the list is the slot in use. Wait the full time on a camera that does not say.
+            waitUntil(SLOT_LOAD_MS) { d.reported(SLOT_LIST)?.getOrNull(2)?.toInt() == p.slot }
+            delay(VALUES_MS)
+            var differences = PresetApplier(d).differences(p)
+            if (differences.isNotEmpty()) { delay(SLOT_LOAD_MS); differences = PresetApplier(d).differences(p) }
+            into[p.slot] = differences.map { SettingResult("C${p.slot} kept another value", false, it) }
         }
     }
 
-    /** Stores the current settings in C[slot], then loads it so the camera's status shows it. Null on success, otherwise the reason. */
-    private suspend fun storeSlot(d: SettingsChannel, slot: Int): String? {
+    private suspend fun waitUntil(maxMs: Long, condition: () -> Boolean) {
+        repeat((maxMs / 100).toInt()) { if (condition()) return; delay(100) }
+    }
+
+    /** Stores the current settings in C[slot], then with [load] switches to it so the camera's status shows it. Null on success, otherwise the reason. */
+    private suspend fun storeSlot(d: SettingsChannel, slot: Int, load: Boolean = true): String? {
         d.request(DumlCommands.subscribe(SLOT_LIST, SLOT_LIST_ID), attempts = 1, timeoutMs = 500)
-        repeat(5) { if (d.reported(SLOT_LIST) == null) delay(200) }
+        waitUntil(1_000) { d.reported(SLOT_LIST) != null }
+        fun filled() = d.reported(SLOT_LIST)?.let { DumlCommands.slotFilled(it, slot) }
         suspend fun send(operation: Int) =
             d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, operation), attempts = 1, timeoutMs = 4_000)?.firstOrNull()?.toInt()?.and(0xFF)
         var code = send(SLOT_SAVE)
         // An Action 4 does not overwrite: a slot in use has to be emptied first.
-        val inUse = code == NOT_NOW && d.reported(SLOT_LIST)?.let { DumlCommands.slotFilled(it, slot) } == true
+        val inUse = code == NOT_NOW && filled() == true
         if (inUse) {
             val removed = send(SLOT_DELETE)
             if (removed != 0) return "C$slot is in use and could not be emptied. Delete it on the camera, then try again"
-            delay(SLOT_SETTLE_MS)
+            waitUntil(SLOT_SETTLE_MS) { filled() == false }
+            delay(200)
             code = send(SLOT_SAVE)
         }
         if (code != 0) return (if (inUse) "the old C$slot was removed, but the new one was not saved: " else "") + (code?.let { DumlCommands.refusal(it) } ?: "no answer")
-        delay(SLOT_SETTLE_MS) // the new list follows within a second
-        d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_LOAD), attempts = 1)
-        delay(SLOT_SETTLE_MS)
+        waitUntil(SLOT_SETTLE_MS) { filled() == true } // the new list follows within a second
+        if (load) {
+            d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_LOAD), attempts = 1)
+            delay(1_000)
+        }
         return null
     }
 
@@ -557,7 +622,9 @@ class CameraConnectionManager(
         const val SLOT_LIST_ID = 0x6B00
         const val SLOT_LIST = "cam_custom_mode_params"
         const val CONFIRMED = "confirmed by the camera"
-        const val SLOT_SETTLE_MS = 1_000L
+        const val SLOT_SETTLE_MS = 1_500L
+        const val MODE_SETTLE_MS = 700L
+        const val VALUES_MS = 500L
         const val SLOT_LOAD = 3
         const val MAX_QS_STEPS = 16
         const val MAX_QS_BURST = 3

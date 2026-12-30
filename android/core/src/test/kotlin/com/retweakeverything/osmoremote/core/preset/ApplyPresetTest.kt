@@ -142,6 +142,7 @@ class ApplyPresetTest {
         assertEquals(listOf(1, 2, 3, 4, 5), all.map { it.first.slot })
         assertEquals(emptyList<String>(), all.flatMap { (p, r) -> r.filterNot { it.ok }.map { "${p.name}: ${it.name} ${it.detail}" } })
         assertEquals(setOf(1, 2, 3, 4, 5), fake.savedSlots)
+        assertEquals("everything goes over one connection", 1, fake.wifi.joins)
         // Custom comes before the first value that needs it.
         val custom = fake.dumlReceived.indexOfFirst { it.cmdId == 0x8E && it.payload[0].toInt() == 1 && it.payload[2].toInt() == 0x33 }
         assertTrue(custom in 0 until fake.dumlReceived.indexOfFirst { it.cmdSet == 0x02 && it.cmdId == 0x38 })
@@ -158,6 +159,24 @@ class ApplyPresetTest {
         fun operations() = fake.dumlReceived.filter { it.cmdId == 0x8E && it.payload[2].toInt() == 0x2F }.map { it.payload[6].toInt() }
         assertEquals("save and load, then refused, delete, save, load", listOf(0, 3, 0, 2, 0, 3), operations())
         assertEquals(setOf(1), fake.savedSlots)
+        mgr.disconnect()
+    }
+
+    @Test fun withoutAModeCommandEachModeGetsItsConnection() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; modeOverWifi = false }
+        val mgr = connect(fake)
+        val all = mgr.storeAll(DefaultPresets.all) {}
+        assertEquals(emptyList<String>(), all.flatMap { (p, r) -> r.filterNot { it.ok }.map { "${p.name}: ${it.name} ${it.detail}" } })
+        assertEquals("video, then timelapse", 2, fake.wifi.joins)
+        mgr.disconnect()
+    }
+
+    @Test fun slotsSpoiledByTheFastWayAreSavedAgain() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; modeOverWifi = false; changesReachTheSlotInUse = true }
+        val mgr = connect(fake)
+        val all = mgr.storeAll(DefaultPresets.all) {}
+        assertEquals(emptyList<String>(), all.flatMap { (p, r) -> r.filterNot { it.ok }.map { "${p.name}: ${it.name} ${it.detail}" } })
+        assertTrue("the slow way must have been used", fake.wifi.joins > 2)
         mgr.disconnect()
     }
 

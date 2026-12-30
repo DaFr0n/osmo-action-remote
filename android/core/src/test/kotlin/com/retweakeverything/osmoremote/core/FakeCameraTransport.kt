@@ -99,7 +99,7 @@ class FakeCameraTransport(
     private var auto = 1
     private var kelvin = 55
     var slotsForgetSharpness = false
-    private data class Contents(val params: Map<Int, Int>, val sharpness: Int, val denoise: Int, val ev: Int, val auto: Int, val kelvin: Int)
+    private data class Contents(val params: Map<Int, Int>, val sharpness: Int, val denoise: Int, val ev: Int, val auto: Int, val kelvin: Int, val mode: Int)
     private val slotContents = mutableMapOf<Int, Contents>()
     var evBusy = 0
     var clockWorks = true
@@ -192,7 +192,7 @@ class FakeCameraTransport(
     }
 
     private fun imageEffect() = pushed("cam_image_effect", ByteArray(16).also { it[4] = 6; it[5] = kelvin.toByte(); it[9] = 6; it[10] = kelvin.toByte() })
-    private fun slotList() = pushed("cam_custom_mode_params", ("000101" + (1..5).joinToString("") { if (it in savedSlots) "01030${it}01010209" else "01030${it}ff00" }).hexToBytes())
+    private fun slotList() = pushed("cam_custom_mode_params", ("00010${customMode}01" + (1..5).joinToString("") { if (it in savedSlots) "01030${it}0${slotContents.getValue(it).mode}010209" else "01030${it}ff00" }).hexToBytes())
     private fun pushed(name: String, value: ByteArray) = DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, named(name, value)).encode()
 
     private fun named(name: String, value: ByteArray): ByteArray {
@@ -200,7 +200,19 @@ class FakeCameraTransport(
         return head + name.toByteArray() + ByteArray(8).also { it[6] = value.size.toByte() } + value
     }
 
+    /** The unproven fear: a change made while a slot is in use ends up in that slot. */
+    var changesReachTheSlotInUse = false
+    var modeOverWifi = true
+
     private fun answerDuml(f: DumlFrame, emit: (ByteArray) -> Unit) {
+        val isSetting = f.cmdSet == 0x02 && f.cmdId != 0xE1 && !(f.cmdId == 0x8E && f.payload[2].toInt() == 0x2F)
+        answerDumlNow(f, emit)
+        if (changesReachTheSlotInUse && isSetting && customMode in savedSlots) {
+            slotContents[customMode] = Contents(params.toMap(), sharpness, denoise, ev, auto, kelvin, modeCode)
+        }
+    }
+
+    private fun answerDumlNow(f: DumlFrame, emit: (ByteArray) -> Unit) {
         dumlReceived += f
         if (f.isResponse) return
         fun answer(vararg v: Int) = emit(f.reply(ByteArray(v.size) { v[it].toByte() }).encode())
@@ -229,6 +241,7 @@ class FakeCameraTransport(
             f.cmdId == 0x39 -> answer(0, sharpness)
             f.cmdId == 0x45 -> answer(0, denoise)
             f.cmdId == 0x54 -> { if (clockWorks) clock = f.payload.copyOf(7); answer(0) }
+            f.cmdId == 0xE1 -> if (modeOverWifi) { modeCode = b[0]; customMode = 0; answer(0) } else answer(0xE0)
             f.cmdId == 0x55 -> emit(f.reply(byteArrayOf(0) + clock + byteArrayOf(0, 0)).encode())
             f.cmdId == 0x8E -> {
                 val pid = b[2] or (b[3] shl 8)
@@ -238,12 +251,14 @@ class FakeCameraTransport(
                         if (b[6] == 0 && b[5] in savedSlots) return answer(0xE4) // seen on an Action 4
                         if (b[6] == 2) { savedSlots -= b[5]; slotContents -= b[5] }
                         if (b[6] == 0) {
-                            slotContents[b[5]] = Contents(params.toMap(), if (slotsForgetSharpness) 0 else sharpness, denoise, ev, auto, kelvin)
+                            slotContents[b[5]] = Contents(params.toMap(), if (slotsForgetSharpness) 0 else sharpness, denoise, ev, auto, kelvin, modeCode)
+                            customMode = b[5] // the new slot is in use from here on
                             savedSlots += b[5]
                             emit(slotList())
                         }
                         if (b[6] == 3) { if (b[5] !in savedSlots) return answer(0xDF); customMode = b[5]
-                            slotContents.getValue(b[5]).let { params.putAll(it.params); sharpness = it.sharpness; denoise = it.denoise; ev = it.ev; auto = it.auto; kelvin = it.kelvin }
+                            slotContents.getValue(b[5]).let { params.putAll(it.params); sharpness = it.sharpness; denoise = it.denoise; ev = it.ev; auto = it.auto; kelvin = it.kelvin; modeCode = it.mode }
+                            emit(slotList())
                             emit(DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, named("cam_expo_param", byteArrayOf(0, 0, 0x64, 0, 0, 0, ev.toByte(), auto.toByte()))).encode())
                             emit(imageEffect())
                         }
