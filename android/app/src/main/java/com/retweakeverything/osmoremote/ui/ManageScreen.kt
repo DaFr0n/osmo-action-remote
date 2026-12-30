@@ -77,7 +77,7 @@ fun ManageScreen(vm: MainViewModel, onShowLog: () -> Unit, onClose: () -> Unit) 
         SectionLabel("Camera clock")
         ToggleRow(
             "Set automatically",
-            "Copies this phone's date, time and time zone to the camera when it connects.",
+            "Copies this phone's date, time and time zone to the camera when it connects. Starts once setting it by hand has worked.",
             autoClock,
         ) { vm.setAutoClock(it) }
         val canSetClock = ready != null && busy == null && status?.sleeping != true && status?.isCapturing != true

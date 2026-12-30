@@ -52,8 +52,11 @@ interface CameraTransport {
     /** Writes bytes, chunking to the link's payload size as needed. */
     suspend fun write(bytes: ByteArray)
 
-    /** Extra write some cameras need before they answer DJI's app protocol. No-op where unsupported. */
-    suspend fun armAppProtocol() {}
+    /**
+     * Connects the way DJI Mimo does, for [DumlSession]. The camera decides per
+     * link which protocol it answers, so this link must not be used for R SDK.
+     */
+    suspend fun connectAppProtocol(device: CameraDevice) = connect(device)
 
     suspend fun disconnect()
 }

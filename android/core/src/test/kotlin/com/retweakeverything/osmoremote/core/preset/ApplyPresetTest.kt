@@ -63,13 +63,16 @@ class ApplyPresetTest {
         mgr.disconnect()
     }
 
-    @Test fun approvalAndArmingAreHandled() = runTest {
-        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; needsApproval = true; needsArming = true }
+    @Test fun approvalAndASlowCameraAreHandled() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; needsApproval = true; refuseAppLinks = 1 }
         val mgr = connect(fake)
         var asked = 0
         mgr.setClock({ 1_785_080_526L }, 120, "Europe/Madrid") { asked++ }
         assertEquals(1, asked)
         assertTrue(fake.dumlReceived.any { it.cmdSet == 0x00 && it.cmdId == 0x6A && it.receiver == 0x28 })
+        // The remote works again afterwards.
+        mgr.startRecording()
+        assertTrue(mgr.status.value!!.isCapturing)
         mgr.disconnect()
     }
 
@@ -91,6 +94,7 @@ class ApplyPresetTest {
         } catch (e: CommandException) {
             assertTrue(e.message!!.contains("does not answer"))
         }
+        assertTrue("the remote must come back after a failure", mgr.ready.value)
         mgr.disconnect()
     }
 }

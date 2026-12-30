@@ -105,8 +105,11 @@ has the full field list, including `0x1D/0x06` (mode name and parameters as text
 ## App protocol (DUML): settings, custom modes and clock
 
 R SDK cannot change exposure settings, write custom modes or set the clock. The
-DUML session DJI Mimo uses can. It runs on the same link and pairs separately
-(`07/45`, token `osmo`, approved once on the camera).
+DUML session DJI Mimo uses can, but not on a link that has carried R SDK: an
+Action 4 left the pairing request there unanswered. The app closes the R SDK link
+and opens another the way Osmosis does for the Action 4: MTU 517, notifications on
+both `fff4` and `fff5`, `01 00` written to `fff4`, then `00/2B` `04 00` and
+pairing (`07/45`, token `osmo`, approved once on the camera).
 
 **Not yet confirmed on an Action 4 over Bluetooth**, except stabilisation, whose
 command Osmosis had accepted there. The rest was captured on other Osmo cameras,

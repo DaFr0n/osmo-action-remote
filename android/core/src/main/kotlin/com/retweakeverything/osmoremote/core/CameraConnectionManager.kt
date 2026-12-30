@@ -12,6 +12,7 @@ import com.retweakeverything.osmoremote.protocol.KeyCode
 import com.retweakeverything.osmoremote.protocol.RsdkFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
@@ -72,11 +74,14 @@ class CameraConnectionManager(
 
     private var job: Job? = null
     private var session: CameraSession? = null
-    private var duml: DumlSession? = null
+
+    /** True while the R SDK link is down on purpose, to be restored afterwards. */
+    private var restoreAfterAppLink = false
     private var sessionScope: CoroutineScope? = null
     private var transport: CameraTransport? = null
 
     fun connect(device: CameraDevice) {
+        restoreAfterAppLink = false
         val previous = job
         job = scope.launch {
             previous?.cancelAndJoin()
@@ -85,6 +90,7 @@ class CameraConnectionManager(
     }
 
     suspend fun disconnect() {
+        restoreAfterAppLink = false
         job?.cancelAndJoin()
         job = null
         teardown()
@@ -160,7 +166,6 @@ class CameraConnectionManager(
     private suspend fun teardown() {
         session?.close()
         session = null
-        duml = null
         sessionScope?.cancel()
         sessionScope = null
         transport?.let { runCatching { it.disconnect() } }
@@ -255,12 +260,6 @@ class CameraConnectionManager(
         if (start.isCapturing) throw CommandException("stop recording before switching preset")
         if (start.captureState == CaptureState.PLAYBACK) throw CommandException("leave playback on the camera first")
         if (start.customMode == slot) return
-        // Only when settings access is already approved: this must not raise a prompt by itself.
-        duml?.let { d ->
-            val loaded = runCatching { d.ensurePaired(null); loadSlot(d, slot) }.getOrElse { if (it is CancellationException) throw it else false }
-            if (loaded) return
-        }
-
         val seen = mutableSetOf(start.customMode to start.modeCode)
         // Some firmware uses the first press only to open the Quick Switch menu,
         // so press more times in a row when a press changes nothing.
@@ -292,25 +291,67 @@ class CameraConnectionManager(
         throw CommandException("could not reach C$slot with Quick Switch")
     }
 
-    /** The app-protocol session on the current link, created and paired on first use. */
-    private suspend fun appSession(onApprovalNeeded: (() -> Unit)?): DumlSession {
-        val s = requireSession()
-        val d = duml ?: DumlSession(transport!!, s::writeRaw, sessionScope!!, appIdentity(), logger).also { duml = it }
-        d.ensurePaired(onApprovalNeeded)
-        return d
-    }
-
     private fun requireIdle() {
         requireAwake()
         if (status.value?.isCapturing == true) throw CommandException("stop recording first")
         if (status.value?.captureState == CaptureState.PLAYBACK) throw CommandException("leave playback on the camera first")
     }
 
+    /**
+     * Swaps the R SDK link for a settings link, runs [block], then restores the
+     * R SDK link and waits for a fresh status, so callers can check the outcome.
+     */
+    private suspend fun <T> withAppLink(onApprovalNeeded: () -> Unit, block: suspend (DumlSession) -> T): T {
+        requireIdle()
+        val device = _state.value.device ?: throw CameraUnavailableException()
+        job?.cancelAndJoin()
+        job = null
+        restoreAfterAppLink = true
+        _state.value = ConnectionState.Connecting(device)
+        val linkScope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
+        var link: CameraTransport? = null
+        try {
+            link = openAppLink(device)
+            val d = DumlSession(link, linkScope, appIdentity(), logger)
+            d.pair(onApprovalNeeded)
+            return block(d)
+        } catch (e: TransportException) {
+            throw CommandException("could not open the settings link: ${e.message}")
+        } finally {
+            withContext(NonCancellable) {
+                linkScope.cancel()
+                link?.let { runCatching { it.disconnect() } }
+                delay(LINK_SETTLE_MS)
+                if (restoreAfterAppLink) {
+                    _status.value = null
+                    connect(device)
+                    withTimeoutOrNull(RESTORE_MS) { ready.first { it }; status.first { it != null } }
+                }
+            }
+        }
+    }
+
+    /** The camera can refuse the first attempt while it is still closing the previous link. */
+    private suspend fun openAppLink(device: CameraDevice): CameraTransport {
+        delay(LINK_SETTLE_MS)
+        val first = route().newTransport()
+        try {
+            first.connectAppProtocol(device)
+            return first
+        } catch (e: TransportException) {
+            logger.log("settings link failed (${e.message}), trying once more")
+            runCatching { first.disconnect() }
+        }
+        delay(2 * LINK_SETTLE_MS)
+        return route().newTransport().also { it.connectAppProtocol(device) }
+    }
+
     /** Sends every setting in [preset] and reports what the camera said to each. */
     suspend fun applyPreset(preset: Preset, onApprovalNeeded: () -> Unit): List<SettingResult> {
         requireIdle()
-        val d = appSession(onApprovalNeeded)
-        return PresetApplier({ d.request(it) }, ::setMode, status).apply(preset)
+        val now = status.value
+        if (now == null || now.modeCode != preset.mode.code || now.customMode != 0) setMode(preset.mode)
+        return withAppLink(onApprovalNeeded) { d -> PresetApplier { d.request(it) }.apply(preset) }
     }
 
     /**
@@ -320,30 +361,25 @@ class CameraConnectionManager(
      */
     suspend fun saveCustomMode(slot: Int, onApprovalNeeded: () -> Unit): Boolean {
         require(slot in 1..5) { "slot must be 1-5" }
-        requireIdle()
-        val d = appSession(onApprovalNeeded)
-        val reply = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_SAVE), attempts = 1, timeoutMs = 4_000)
-            ?: throw CommandException("the camera did not answer; check C$slot on the camera")
-        val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
-        if (code != 0) throw CommandException("C$slot was not saved: ${DumlCommands.refusal(code)}")
-        return loadSlot(d, slot)
-    }
-
-    private suspend fun loadSlot(d: DumlSession, slot: Int): Boolean {
-        val reply = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_LOAD), attempts = 1)
-        if (reply?.firstOrNull()?.toInt() != 0) return false
-        return withTimeoutOrNull(QS_SETTLE_MS) { status.first { it?.customMode == slot } } != null
+        withAppLink(onApprovalNeeded) { d ->
+            val reply = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_SAVE), attempts = 1, timeoutMs = 4_000)
+                ?: throw CommandException("the camera did not answer; check C$slot on the camera")
+            val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
+            if (code != 0) throw CommandException("C$slot was not saved: ${DumlCommands.refusal(code)}")
+            d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_LOAD), attempts = 1)
+        }
+        return status.value?.customMode == slot
     }
 
     /** Sets the camera's date, time and time zone. */
     suspend fun setClock(epochSeconds: () -> Long, utcOffsetMinutes: Int, zoneId: String, onApprovalNeeded: () -> Unit) {
-        requireIdle()
-        val d = appSession(onApprovalNeeded)
-        // Read the time only now: approving on the camera may have taken a minute.
-        val reply = d.request(DumlCommands.setClock(epochSeconds(), utcOffsetMinutes, zoneId))
-            ?: throw CommandException("the camera did not answer the clock command")
-        val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
-        if (code != 0) throw CommandException("clock not set: ${DumlCommands.refusal(code)}")
+        withAppLink(onApprovalNeeded) { d ->
+            // Read the time only now: approving on the camera may have taken a minute.
+            val reply = d.request(DumlCommands.setClock(epochSeconds(), utcOffsetMinutes, zoneId))
+                ?: throw CommandException("the camera did not answer the clock command")
+            val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
+            if (code != 0) throw CommandException("clock not set: ${DumlCommands.refusal(code)}")
+        }
     }
 
     override suspend fun sleep() {
@@ -354,16 +390,6 @@ class CameraConnectionManager(
     override suspend fun wake() {
         val device = _state.value.device ?: throw CameraUnavailableException()
         if (_state.value is ConnectionState.Ready && status.value?.sleeping == false) return
-        // DJI's app wakes some cameras over the open link, which a phone can do. Try that first.
-        if (_state.value is ConnectionState.Ready) {
-            runCatching {
-                val s = requireSession()
-                val d = duml ?: DumlSession(transport!!, s::writeRaw, sessionScope!!, appIdentity(), logger).also { duml = it }
-                d.request(DumlCommands.openSession(), attempts = 1, timeoutMs = 700)
-                d.request(DumlCommands.wake(), timeoutMs = 700)
-            }.onFailure { if (it is CancellationException) throw it }
-            if (withTimeoutOrNull(1_500) { status.first { it?.sleeping == false } } != null) return
-        }
         route().waker.wake(device)
         // The camera answers on the same link (or after a reconnect) with an awake status push.
         withTimeoutOrNull(wakeConfirmMs) { status.first { it != null && !it.sleeping } }
@@ -383,6 +409,9 @@ class CameraConnectionManager(
         const val MAX_COUNTDOWN_MS = 15_000L
         /** The longest exposure is 30 s; allow time to save it. */
         const val PHOTO_FINISH_MS = 45_000L
+        /** Time for the camera to notice a closed link and accept a new one. */
+        const val LINK_SETTLE_MS = 1_000L
+        const val RESTORE_MS = 25_000L
         const val SLOT_SAVE = 0
         const val SLOT_LOAD = 3
         const val MAX_QS_STEPS = 16

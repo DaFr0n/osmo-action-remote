@@ -59,6 +59,7 @@ class FakeCameraTransport(
 
     override suspend fun connect(device: CameraDevice) {
         _link.value = LinkState.Connecting
+        onAppLink = false
         acked = false
         delay(10)
         _link.value = LinkState.Connected
@@ -66,8 +67,7 @@ class FakeCameraTransport(
 
     override suspend fun write(bytes: ByteArray) {
         check(_link.value == LinkState.Connected) { "write while not connected" }
-        fromApp.feed(bytes).forEach { handle(it) }
-        if (appProtocol) dumlFromApp.feed(bytes).forEach { handleDuml(it) }
+        if (onAppLink) dumlFromApp.feed(bytes).forEach { handleDuml(it) } else fromApp.feed(bytes).forEach { handle(it) }
     }
 
     override suspend fun disconnect() {
@@ -85,7 +85,10 @@ class FakeCameraTransport(
 
     /** DJI app protocol (DUML). [params] holds the 02/8E parameters this camera knows. */
     var appProtocol = false
-    var needsArming = false
+    /** As on the real camera, a link answers either R SDK or the app protocol. */
+    private var onAppLink = false
+    var appLinksOpened = 0
+    var refuseAppLinks = 0
     var needsApproval = false
     val params = mutableMapOf(0x00 to 0, 0x08 to 0, 0x09 to 2, 0x0F to 7, 0x34 to 0)
     val refusedCommands = mutableSetOf<Int>()
@@ -97,10 +100,16 @@ class FakeCameraTransport(
     private var interval = 0
     private var duration = 0
 
-    override suspend fun armAppProtocol() { needsArming = false }
+    override suspend fun connectAppProtocol(device: CameraDevice) {
+        check(_link.value == LinkState.Disconnected) { "the previous link is still open" }
+        if (refuseAppLinks-- > 0) throw TransportException("refused")
+        connect(device)
+        onAppLink = true
+        appLinksOpened++
+    }
 
     private fun handleDuml(f: DumlFrame) {
-        if (needsArming || sleeping) return
+        if (!appProtocol || sleeping) return
         dumlReceived += f
         if (f.isResponse) return
         fun answer(vararg v: Int) = emitChunked(f.reply(ByteArray(v.size) { v[it].toByte() }).encode())
@@ -122,17 +131,17 @@ class FakeCameraTransport(
                     b[0] == 1 && pid == 0x2F -> {
                         if (b[6] == 0) savedSlots += b[5]
                         if (b[6] == 3) { if (b[5] !in savedSlots) return answer(0xDF); customMode = b[5] }
-                        answer(0); notify(statusFrame())
+                        answer(0)
                     }
                     known == null -> answer(0xE3)
                     b[0] == 0 -> answer(0, 0, 1, b[2], b[3], 1, known)
-                    else -> { params[pid] = b[5]; answer(0); notify(statusFrame()) }
+                    else -> { params[pid] = b[5]; answer(0) }
                 }
             }
             else -> {
                 if (f.cmdId == 0x18) { resolution = b[0]; fps = b[1] }
                 if (f.cmdId == 0x6C) { interval = b[3] or (b[4] shl 8); duration = b[5] or (b[6] shl 8) }
-                answer(0); notify(statusFrame())
+                answer(0)
             }
         }
     }

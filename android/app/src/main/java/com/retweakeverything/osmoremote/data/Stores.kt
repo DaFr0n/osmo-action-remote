@@ -60,6 +60,11 @@ class Settings(context: Context) {
         get() = prefs.getString("route", "phone") ?: "phone"
         set(v) = prefs.edit().putString("route", v).apply()
 
+    /** True once this camera has accepted something on the settings link. */
+    var settingsLinkWorks: Boolean
+        get() = prefs.getBoolean("settings_link_works", false)
+        set(v) = prefs.edit().putBoolean("settings_link_works", v).apply()
+
     /** Set the camera's clock from the phone on connecting. */
     var autoClock: Boolean
         get() = prefs.getBoolean("auto_clock", true)

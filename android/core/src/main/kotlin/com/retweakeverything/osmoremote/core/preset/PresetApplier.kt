@@ -2,14 +2,10 @@ package com.retweakeverything.osmoremote.core.preset
 
 import com.retweakeverything.osmoremote.core.CommandException
 import com.retweakeverything.osmoremote.protocol.CameraMode
-import com.retweakeverything.osmoremote.protocol.CameraStatus
 import com.retweakeverything.osmoremote.protocol.DumlCommands
 import com.retweakeverything.osmoremote.protocol.DumlCommands.Param
 import com.retweakeverything.osmoremote.protocol.DumlRequest
 import com.retweakeverything.osmoremote.protocol.Shutter
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** What happened to one setting. */
 data class SettingResult(val name: String, val ok: Boolean, val detail: String)
@@ -17,21 +13,16 @@ data class SettingResult(val name: String, val ok: Boolean, val detail: String)
 /**
  * Sends a preset one setting at a time and records the camera's answer to each.
  * The commands come from other Osmo cameras, so nothing is assumed to work: a
- * parameter is read before it is written and read again afterwards.
+ * parameter is read before it is written and read again afterwards. The camera
+ * must already be in the preset's mode.
  */
-class PresetApplier(
-    private val request: suspend (DumlRequest) -> ByteArray?,
-    private val setMode: suspend (CameraMode) -> Unit,
-    private val status: StateFlow<CameraStatus?>,
-) {
+class PresetApplier(private val request: suspend (DumlRequest) -> ByteArray?) {
     private val results = mutableListOf<SettingResult>()
     private var answered = false
     private var silent = 0
 
     suspend fun apply(p: Preset): List<SettingResult> {
         results.clear()
-        val now = status.value
-        if (now == null || now.modeCode != p.mode.code || now.customMode != 0) setMode(p.mode)
         results += SettingResult("Mode", true, p.mode.label)
 
         val video = p.mode == CameraMode.VIDEO
@@ -42,7 +33,7 @@ class PresetApplier(
                 "Resolution and frame rate",
                 "${SettingLabels.resolutions[p.resolution]}, ${SettingLabels.frameRates[p.fps]}",
                 DumlCommands.format(p.resolution, p.fps),
-            ) { it.videoResolution == p.resolution && it.fpsIndex == p.fps }
+            )
         }
         if (video) p.eis?.let { param("Stabilisation", Param.STABILISATION, it, names = SettingLabels.stabilisation) }
         // Ultra Wide is not offered in every mode; Wide is the closest.
@@ -74,7 +65,7 @@ class PresetApplier(
                 "Interval and duration",
                 "${SettingLabels.secondsLabel(p.intervalTenths)}, ${SettingLabels.durations[duration] ?: "${duration / 60} min"}",
                 DumlCommands.timelapse(p.intervalTenths, duration),
-            ) { it.timelapseIntervalTenths == p.intervalTenths }
+            )
         }
         if (p.mode == CameraMode.PHOTO) {
             command("Photo size", "Large, 4:3", DumlCommands.photoLarge43())
@@ -87,28 +78,16 @@ class PresetApplier(
         val reply = request(r)
         if (reply != null) answered = true
         else if (!answered && ++silent >= 3) {
-            throw CommandException("the camera paired but ignores settings commands over Bluetooth")
+            throw CommandException("the camera paired but ignores settings commands")
         }
         return reply
     }
 
-    /**
-     * Sends [alternatives] in turn until one is accepted. Where the camera reports
-     * the setting, [reported] decides; an acknowledgement alone is not proof.
-     */
-    private suspend fun command(name: String, value: String, vararg alternatives: DumlRequest, reported: ((CameraStatus) -> Boolean)? = null) {
+    /** Sends [alternatives] in turn until one is accepted. */
+    private suspend fun command(name: String, value: String, vararg alternatives: DumlRequest) {
         var problem = "no answer"
         for (r in alternatives) {
             val code = ask(r)?.firstOrNull()?.toInt()?.and(0xFF)
-            if (reported != null && (code == 0 || code == null)) {
-                val seen = withTimeoutOrNull(CONFIRM_MS) { status.first { it != null && reported(it) } } != null
-                results += when {
-                    seen -> SettingResult(name, true, "$value, confirmed")
-                    code == 0 -> SettingResult(name, false, "$value was accepted, but the camera does not report it")
-                    else -> SettingResult(name, false, "no answer")
-                }
-                return
-            }
             if (code == 0) { results += SettingResult(name, true, value); return }
             problem = code?.let { DumlCommands.refusal(it) } ?: "no answer"
         }
@@ -141,6 +120,4 @@ class PresetApplier(
     }
 
     private fun doublings(value: Int, base: Int): Int = (value / base).countTrailingZeroBits()
-
-    private companion object { const val CONFIRM_MS = 2_500L }
 }

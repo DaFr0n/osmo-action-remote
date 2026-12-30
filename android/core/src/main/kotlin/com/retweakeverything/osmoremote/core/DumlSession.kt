@@ -17,12 +17,13 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * A DJI Mimo style session on the link the R SDK session already uses. It has
- * its own pairing, so the camera asks for approval once more the first time.
+ * A DJI Mimo style session. It needs a link of its own, opened with
+ * [CameraTransport.connectAppProtocol]: a camera that has been addressed over R
+ * SDK ignores these commands. It also has its own pairing, so the camera asks
+ * for approval once more the first time.
  */
 class DumlSession(
     private val transport: CameraTransport,
-    private val write: suspend (ByteArray) -> Unit,
     private val scope: CoroutineScope,
     private val identity: String,
     private val logger: Logger = Logger.NONE,
@@ -30,9 +31,9 @@ class DumlSession(
     private val assembler = DumlAssembler()
     private val seq = AtomicInteger(0x100)
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<ByteArray>>()
-    private val pairLock = Mutex()
-    private var approved = CompletableDeferred<Boolean>()
-    private var paired = false
+    private val writeLock = Mutex()
+    private val approved = CompletableDeferred<Boolean>()
+    private val heard = mutableSetOf<Int>()
 
     init {
         // UNDISPATCHED so replies to the first write cannot be missed.
@@ -61,24 +62,16 @@ class DumlSession(
     }
 
     /**
-     * Pairs if this link has not done so yet. [onApprovalNeeded] fires when the
-     * user has to accept on the camera; null means do not wait for that.
+     * Must complete before any other request. [onApprovalNeeded] fires when the
+     * user has to accept on the camera.
      */
-    suspend fun ensurePaired(onApprovalNeeded: (() -> Unit)?) = pairLock.withLock {
-        if (paired) return@withLock
-        approved = CompletableDeferred()
+    suspend fun pair(onApprovalNeeded: () -> Unit) {
         request(DumlCommands.openSession(), attempts = 1)
-        var reply = request(DumlCommands.pair(identity))
-        if (reply == null) {
-            // Some cameras only listen after this extra write.
-            transport.armAppProtocol()
-            reply = request(DumlCommands.pair(identity))
-        }
-        if (reply == null) throw CommandException("the camera does not answer settings commands over Bluetooth")
+        val reply = request(DumlCommands.pair(identity), attempts = 3, timeoutMs = 4_000)
+            ?: throw CommandException("the camera does not answer on the settings link")
         when (val code = reply.getOrNull(1)?.toInt() ?: -1) {
             1 -> Unit
             2 -> {
-                if (onApprovalNeeded == null) throw CommandException("settings access is not approved yet")
                 onApprovalNeeded()
                 if (withTimeoutOrNull(APPROVAL_MS) { approved.await() } != true) {
                     throw CommandException("settings access was not approved on the camera")
@@ -86,7 +79,6 @@ class DumlSession(
             }
             else -> throw CommandException("the camera refused settings access (code $code)")
         }
-        paired = true
         scope.launch {
             while (true) {
                 delay(KEEPALIVE_MS)
@@ -98,7 +90,11 @@ class DumlSession(
         }
     }
 
+    private suspend fun write(bytes: ByteArray) = writeLock.withLock { transport.write(bytes) }
+
     private fun onFrame(f: DumlFrame) {
+        // One line per kind of message: enough to tell a silent camera from a mismatched reply.
+        if (heard.add((f.cmdSet shl 8) or f.cmdId)) logger.log("duml heard %02x/%02x flags=%02x len=%d".format(f.cmdSet, f.cmdId, f.flags, f.payload.size))
         if (f.isResponse) {
             pending[f.seq]?.complete(f.payload)
         } else if (f.isRequest && f.receiver == DumlCommands.APP) {

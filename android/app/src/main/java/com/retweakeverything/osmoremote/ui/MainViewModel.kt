@@ -65,7 +65,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     val autoClock: StateFlow<Boolean> = _autoClock
 
     private var scanJob: Job? = null
-    private var clockSetAt: Long? = null
+    private var clockTriedAt: Long? = null
 
     init {
         viewModelScope.launch {
@@ -173,7 +173,9 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun applyPreset(preset: Preset) = settingsCommand("Sending ${preset.name}") {
-        _report.value = ApplyReport(preset, c.connection.applyPreset(preset, askApproval))
+        val results = c.connection.applyPreset(preset, askApproval)
+        c.settings.settingsLinkWorks = true
+        _report.value = ApplyReport(preset, results)
     }
 
     fun dismissReport() { _report.value = null }
@@ -216,12 +218,16 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         _autoClock.value = on
     }
 
-    /** Runs on connecting. Never disturbs a recording or workflow, and brief dropouts do not repeat it. */
+    /**
+     * Runs on connecting. Setting the clock drops the remote link for a few
+     * seconds, so it waits until that has worked once by hand, never disturbs a
+     * recording or workflow, and is not repeated within the hour.
+     */
     private suspend fun syncClock() {
         delay(CLOCK_DELAY_MS) // let a status from this connection arrive
         val s = status.value ?: return
-        val recent = clockSetAt?.let { SystemClock.elapsedRealtime() - it < CLOCK_REPEAT_MS } ?: false
-        if (!_autoClock.value || recent || c.runner.isRunning || _busy.value != null) return
+        val recent = clockTriedAt?.let { SystemClock.elapsedRealtime() - it < CLOCK_REPEAT_MS } ?: false
+        if (!_autoClock.value || !c.settings.settingsLinkWorks || recent || c.runner.isRunning || _busy.value != null) return
         if (s.isCapturing || s.sleeping || s.captureState == CaptureState.PLAYBACK) return
         command("Setting the clock") {
             try {
@@ -234,10 +240,11 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     private suspend fun sendClock(time: ZonedDateTime?) {
+        clockTriedAt = SystemClock.elapsedRealtime()
         val sent = time ?: ZonedDateTime.now()
         // Pairing can take a while; the phone's time is read again once it is done.
         c.connection.setClock({ (time ?: ZonedDateTime.now()).toEpochSecond() }, sent.offset.totalSeconds / 60, sent.zone.id, askApproval)
-        clockSetAt = SystemClock.elapsedRealtime()
+        c.settings.settingsLinkWorks = true
     }
 
     /** Sets the camera to [time], or to the phone's time at the moment of sending when null. */

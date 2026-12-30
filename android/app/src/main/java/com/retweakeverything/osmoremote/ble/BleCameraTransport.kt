@@ -52,6 +52,14 @@ class BleCameraTransport(
     @Volatile private var mtu = DEFAULT_MTU
     @Volatile private var closing = false
 
+    /** Set for a DJI Mimo style link: both characteristics notify, and pairing is armed. */
+    @Volatile private var appProtocol = false
+
+    override suspend fun connectAppProtocol(device: CameraDevice) {
+        appProtocol = true
+        connect(device)
+    }
+
     override suspend fun connect(device: CameraDevice) {
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
             ?: throw TransportException("Bluetooth not available")
@@ -85,15 +93,6 @@ class BleCameraTransport(
             writeChunk(g, c, chunk)
             offset += chunk.size
         }
-    }
-
-    override suspend fun armAppProtocol() {
-        val g = gatt ?: return
-        val c = notifyChar ?: return
-        while (writeAcks.tryReceive().isSuccess) { /* drain stale acks */ }
-        val started = startWrite(g, c, byteArrayOf(0x01, 0x00), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
-        if (started) withTimeoutOrNull(ARM_TIMEOUT_MS) { writeAcks.receive() }
-        logger.log("ble: app protocol arm write started=$started")
     }
 
     override suspend fun disconnect() {
@@ -148,7 +147,12 @@ class BleCameraTransport(
     private fun enableNextNotification(g: BluetoothGatt) {
         val c = notifyQueue.removeFirstOrNull()
         if (c == null) {
-            setupDone.complete(Unit)
+            val arm = notifyChar
+            if (!appProtocol || arm == null) {
+                setupDone.complete(Unit)
+            } else if (!startWrite(g, arm, byteArrayOf(0x01, 0x00), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)) {
+                fail("could not arm the settings link")
+            }
             return
         }
         g.setCharacteristicNotification(c, true)
@@ -164,7 +168,10 @@ class BleCameraTransport(
             cccd.value = value
             g.writeDescriptor(cccd)
         }
-        if (!started) fail("could not enable notifications on ${c.uuid.short()}")
+        if (!started) {
+            if (appProtocol && c.uuid == WRITE_CHAR) enableNextNotification(g)
+            else fail("could not enable notifications on ${c.uuid.short()}")
+        }
     }
 
     private val callback = object : BluetoothGattCallback() {
@@ -172,7 +179,7 @@ class BleCameraTransport(
             logger.log("ble: state=$newState status=$status")
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
-                    if (!g.requestMtu(TARGET_MTU)) g.discoverServices()
+                    if (!g.requestMtu(if (appProtocol) APP_MTU else TARGET_MTU)) g.discoverServices()
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     if (!setupDone.isCompleted) fail("disconnected during setup (status $status)")
@@ -198,11 +205,15 @@ class BleCameraTransport(
             notifyQueue.clear()
             service.getCharacteristic(NOTIFY_CHAR)?.let { notifyChar = it; notifyQueue.addLast(it) }
                 ?: run { fail("fff4 not found"); return }
+            // The camera may answer on the write characteristic as well.
+            if (appProtocol) writeChar?.let { notifyQueue.addLast(it) }
             enableNextNotification(g)
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
-            if (status != BluetoothGatt.GATT_SUCCESS) {
+            logger.log("ble: notifications on ${d.characteristic.uuid.short()} status=$status")
+            val optional = appProtocol && d.characteristic.uuid == WRITE_CHAR
+            if (status != BluetoothGatt.GATT_SUCCESS && !optional) {
                 fail("enabling notifications failed (status $status)")
                 return
             }
@@ -210,6 +221,11 @@ class BleCameraTransport(
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            if (appProtocol && c.uuid == NOTIFY_CHAR) {
+                logger.log("ble: settings link armed, status=$status")
+                setupDone.complete(Unit)
+                return
+            }
             writeAcks.trySend(status)
         }
 
@@ -233,9 +249,9 @@ class BleCameraTransport(
         val CCCD: UUID = uuid16(0x2902)
         const val DEFAULT_MTU = 23
         const val TARGET_MTU = 247
+        const val APP_MTU = 517
         const val SETUP_TIMEOUT_MS = 15_000L
         const val WRITE_ACK_TIMEOUT_MS = 500L
-        const val ARM_TIMEOUT_MS = 2_000L
         const val WRITE_RETRIES = 10
         const val BUSY_BACKOFF_MS = 20L
 

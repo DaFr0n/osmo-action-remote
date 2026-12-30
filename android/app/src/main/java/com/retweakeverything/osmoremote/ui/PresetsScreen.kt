@@ -64,7 +64,7 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
         Subtitle("Apply sends the settings to the camera. You can then store them in one of its C slots.")
 
         if (status == null) {
-            Text("Connect to the camera to apply a preset.", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
+            Text(busy?.let { "$it… The remote reconnects by itself afterwards." } ?: "Connect to the camera to apply a preset.", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
         } else {
             val slot = if (status.customMode == 0) "no C slot" else "C${status.customMode}"
             Card(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
@@ -125,7 +125,15 @@ private fun ReportDialog(report: MainViewModel.ApplyReport, status: CameraStatus
     val differences = status?.let { report.preset.mismatches(it) }.orEmpty()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (failed.isEmpty()) "${report.preset.name} applied" else "${failed.size} of ${report.results.size} settings not applied") },
+        title = {
+            Text(
+                when {
+                    failed.isNotEmpty() -> "${failed.size} of ${report.results.size} settings not applied"
+                    differences.isNotEmpty() -> "Accepted, but the camera shows something else"
+                    else -> "${report.preset.name} applied"
+                },
+            )
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 // Failures first: they are what the user has to act on.
