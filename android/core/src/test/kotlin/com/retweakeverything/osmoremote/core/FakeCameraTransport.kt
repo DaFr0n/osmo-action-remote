@@ -97,9 +97,11 @@ class FakeCameraTransport(
     private var denoise = 0
     private var ev = 0x10
     private var auto = 1
+    private var iso = 0
+    private var shutter = 0x8064
     private var kelvin = 55
     var slotsForgetSharpness = false
-    private data class Contents(val params: Map<Int, Int>, val sharpness: Int, val denoise: Int, val ev: Int, val auto: Int, val kelvin: Int, val mode: Int)
+    private data class Contents(val params: Map<Int, Int>, val sharpness: Int, val denoise: Int, val ev: Int, val auto: Int, val kelvin: Int, val mode: Int, val rest: List<Int>)
     private val slotContents = mutableMapOf<Int, Contents>()
     var evBusy = 0
     var clockWorks = true
@@ -208,7 +210,7 @@ class FakeCameraTransport(
         val isSetting = f.cmdSet == 0x02 && f.cmdId != 0xE1 && !(f.cmdId == 0x8E && f.payload[2].toInt() == 0x2F)
         answerDumlNow(f, emit)
         if (changesReachTheSlotInUse && isSetting && customMode in savedSlots) {
-            slotContents[customMode] = Contents(params.toMap(), sharpness, denoise, ev, auto, kelvin, modeCode)
+            slotContents[customMode] = Contents(params.toMap(), sharpness, denoise, ev, auto, kelvin, modeCode, listOf(resolution, fps, interval, duration, iso, shutter))
         }
     }
 
@@ -251,15 +253,17 @@ class FakeCameraTransport(
                         if (b[6] == 0 && b[5] in savedSlots) return answer(0xE4) // seen on an Action 4
                         if (b[6] == 2) { savedSlots -= b[5]; slotContents -= b[5] }
                         if (b[6] == 0) {
-                            slotContents[b[5]] = Contents(params.toMap(), if (slotsForgetSharpness) 0 else sharpness, denoise, ev, auto, kelvin, modeCode)
+                            slotContents[b[5]] = Contents(params.toMap(), if (slotsForgetSharpness) 0 else sharpness, denoise, ev, auto, kelvin, modeCode, listOf(resolution, fps, interval, duration, iso, shutter))
                             customMode = b[5] // the new slot is in use from here on
                             savedSlots += b[5]
                             emit(slotList())
                         }
                         if (b[6] == 3) { if (b[5] !in savedSlots) return answer(0xDF); customMode = b[5]
-                            slotContents.getValue(b[5]).let { params.putAll(it.params); sharpness = it.sharpness; denoise = it.denoise; ev = it.ev; auto = it.auto; kelvin = it.kelvin; modeCode = it.mode }
+                            slotContents.getValue(b[5]).let { params.putAll(it.params); sharpness = it.sharpness; denoise = it.denoise; ev = it.ev; auto = it.auto; kelvin = it.kelvin; modeCode = it.mode; resolution = it.rest[0]; fps = it.rest[1]; interval = it.rest[2]; duration = it.rest[3]; iso = it.rest[4]; shutter = it.rest[5] }
                             emit(slotList())
-                            emit(DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, named("cam_expo_param", byteArrayOf(0, 0, 0x64, 0, 0, 0, ev.toByte(), auto.toByte()))).encode())
+                            emit(DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, named("cam_expo_param", byteArrayOf(0, 0, shutter.toByte(), (shutter shr 8).toByte(), 0, iso.toByte(), ev.toByte(), auto.toByte()))).encode())
+                            emit(pushed("cam_video_param_v2", byteArrayOf(resolution.toByte(), fps.toByte())))
+                            emit(pushed("cam_lapse_param", byteArrayOf(0, interval.toByte(), (interval shr 8).toByte(), 0, 0, duration.toByte(), (duration shr 8).toByte(), 0, 0)))
                             emit(imageEffect())
                         }
                         answer(0)
@@ -271,6 +275,8 @@ class FakeCameraTransport(
             }
             else -> {
                 if (f.cmdId == 0x2E) ev = b[0]
+                if (f.cmdId == 0x2A) iso = b[0]
+                if (f.cmdId == 0x28) shutter = b[1] or (b[2] shl 8)
                 if (f.cmdId == 0x1E) auto = b[0]
                 if (f.cmdId == 0x2C) kelvin = b[1]
                 if (f.cmdId == 0x18) { resolution = b[0]; fps = b[1] }

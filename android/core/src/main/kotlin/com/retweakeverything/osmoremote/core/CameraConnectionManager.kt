@@ -3,6 +3,7 @@ package com.retweakeverything.osmoremote.core
 import com.retweakeverything.osmoremote.core.preset.Preset
 import com.retweakeverything.osmoremote.core.preset.PresetApplier
 import com.retweakeverything.osmoremote.core.preset.SettingResult
+import com.retweakeverything.osmoremote.protocol.toHex
 import com.retweakeverything.osmoremote.protocol.CameraMode
 import com.retweakeverything.osmoremote.protocol.CameraStatus
 import com.retweakeverything.osmoremote.protocol.CaptureState
@@ -112,6 +113,8 @@ class CameraConnectionManager(
         pairingStore.forget(device.address)
     }
 
+    private var lastReading: Map<String, String>? = null
+
     private suspend fun run(device: CameraDevice) {
         var attempt = 0
         while (true) {
@@ -161,7 +164,14 @@ class CameraConnectionManager(
             _state.value = ConnectionState.AwaitingConfirmation(device, code)
         }
         pairingStore.markPaired(device)
-        sScope.launch { s.status.collect { if (it != null) _status.value = it } }
+        sScope.launch {
+            s.status.collect {
+                if (it == null) return@collect
+                val old = _status.value
+                if (old?.customMode != it.customMode || old.modeCode != it.modeCode) logger.log("camera is on ${if (it.customMode == 0) "no slot" else "C${it.customMode}"}, ${it.modeLabel}")
+                _status.value = it
+            }
+        }
         val model = CameraModel.fromDeviceId(deviceId).takeIf { it != CameraModel.UNKNOWN } ?: device.model
         _state.value = ConnectionState.Ready(device, model)
     }
@@ -422,7 +432,9 @@ class CameraConnectionManager(
         val sent = mutableMapOf<Int, List<SettingResult>>()
         val checks = mutableMapOf<Int, List<SettingResult>>()
         try {
-            while (ready.value) {
+            var before = -1
+            while (ready.value && sent.size > before) {
+                before = sent.size
                 val rest = all.filter { it.slot !in sent }
                 if (rest.isEmpty()) break
                 storeTogether(rest, clock.takeIf { sent.isEmpty() }, sent, checks, progress, prompt)
@@ -443,6 +455,7 @@ class CameraConnectionManager(
                 listOf(SettingResult("Save to C${p.slot}", false, e.message ?: "failed"))
             }
         }
+        // What a slot holds matters more than whether it was saved just now.
         val unchecked = again.filter { p -> sent[p.slot]?.let { stored(p, it) } == true }
         if (unchecked.isNotEmpty() && ready.value) {
             try { withAppLink(prompt, overWifi = true) { d -> checkSlots(d, unchecked, checks) } } catch (e: CommandException) { logger.log("slots not checked: ${e.message}") }
@@ -463,8 +476,10 @@ class CameraConnectionManager(
         withAppLink(prompt, overWifi = true) { d ->
             var mode = first.mode
             val done = mutableListOf<Preset>()
-            for (p in presets) {
-                if (p != first) {
+            if (sent.isEmpty()) keepMatching(d, presets, sent, checks)
+            val loaded = sent.isNotEmpty() || checks.isNotEmpty()
+            for (p in presets.filter { it.slot !in sent }) {
+                if (p != first || loaded) {
                     // Also needed within one mode: it leaves the slot that was just saved.
                     val code = d.request(DumlCommands.mode(p.mode.code), attempts = 1)?.firstOrNull()?.toInt()?.and(0xFF)
                     if (code != 0 && p.mode != mode) break // the next connection switches the usual way
@@ -480,9 +495,35 @@ class CameraConnectionManager(
                 sent[p.slot] = results + SettingResult("Save to C${p.slot}", problem == null, problem ?: if (storedMode != null) CONFIRMED else "accepted, check it on the camera")
                 if (problem == null) done += p
             }
-            if (clock != null) sendClock(d, clock).let { sent[first.slot] = sent.getValue(first.slot) + SettingResult("Date and time", it == null, it ?: "set from this phone") }
-            checkSlots(d, done, checks)
+            if (clock != null && first.slot in sent) sendClock(d, clock).let { sent[first.slot] = sent.getValue(first.slot) + SettingResult("Date and time", it == null, it ?: "set from this phone") }
+            if (done.isNotEmpty()) checkSlots(d, done, checks)
         }
+    }
+
+    /**
+     * Leaves slots alone that already hold their preset. Rewriting one means
+     * deleting it, and the camera then forgets that it was in Quick Switch.
+     */
+    private suspend fun keepMatching(d: SettingsChannel, presets: List<Preset>, sent: MutableMap<Int, List<SettingResult>>, checks: MutableMap<Int, List<SettingResult>>) {
+        // Loading slots needs a way back to a normal mode afterwards.
+        if (d.request(DumlCommands.mode(presets.first().mode.code), attempts = 1)?.firstOrNull()?.toInt() != 0) return
+        (listOf(SLOT_LIST) + SLOT_VALUES).forEachIndexed { i, name -> d.request(DumlCommands.subscribe(name, SLOT_LIST_ID + 0x10 + i), attempts = 1, timeoutMs = 500) }
+        waitUntil(1_000) { d.reported(SLOT_LIST) != null }
+        for (p in presets) {
+            val list = d.reported(SLOT_LIST) ?: return
+            if (DumlCommands.slotMode(list, p.slot) != p.mode.code) continue
+            logger.log("---- does C${p.slot} need saving? ----")
+            if (d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, p.slot, SLOT_LOAD), attempts = 1, timeoutMs = 4_000)?.firstOrNull()?.toInt() != 0) continue
+            waitUntil(SLOT_LOAD_MS) { d.reported(SLOT_LIST)?.getOrNull(2)?.toInt() == p.slot }
+            delay(2 * VALUES_MS)
+            if (PresetApplier(d).holds(p)) {
+                sent[p.slot] = listOf(SettingResult("Save to C${p.slot}", true, UNCHANGED))
+                checks[p.slot] = emptyList()
+            }
+        }
+        // Back to a normal mode, so that what follows cannot touch the last slot.
+        d.request(DumlCommands.mode(presets.first().mode.code), attempts = 1)
+        delay(MODE_SETTLE_MS)
     }
 
     /** Loads each slot in turn, compares it with its preset and adds any differences to [into]. Ends on the lowest slot. */
@@ -545,18 +586,27 @@ class CameraConnectionManager(
     /**
      * Writes everything the camera will tell about its settings to the log.
      * Comparing two of these, before and after changing something on the camera,
-     * shows how it encodes that setting. Only reads.
+     * shows how it encodes that setting. Only reads. Returns what differs from
+     * the previous reading, or null when this is the first.
      */
-    suspend fun logSettings(prompt: (String) -> Unit) {
+    suspend fun logSettings(prompt: (String) -> Unit): List<String>? {
+        val now = linkedMapOf<String, String>()
         withAppLink(prompt, overWifi = true) { d ->
             logger.log("---- camera settings ----")
-            for (pid in 0..LAST_PARAM) d.request(DumlCommands.getParam(pid), attempts = 1, timeoutMs = 500)
-            d.request(DumlCommands.getSharpness(), attempts = 1)
-            d.request(DumlCommands.getNoiseReduction(), attempts = 1)
+            for (pid in 0..LAST_PARAM) d.request(DumlCommands.getParam(pid), attempts = 1, timeoutMs = 400)?.let { now["parameter %04x".format(pid)] = it.toHex() }
+            d.request(DumlCommands.getSharpness(), attempts = 1)?.let { now["sharpness"] = it.toHex() }
+            d.request(DumlCommands.getNoiseReduction(), attempts = 1)?.let { now["noise reduction"] = it.toHex() }
             READABLE.forEachIndexed { i, name -> d.request(DumlCommands.subscribe(name, 0x6A00 + i), attempts = 1, timeoutMs = 500) }
             delay(1_500) // the values follow on their own
+            // Metering changes all the time and would hide everything else.
+            for (name in READABLE - "cam_expo_param") d.reported(name)?.let { now[name] = it.toHex() }
             logger.log("---- end of camera settings ----")
         }
+        val before = lastReading.also { lastReading = now } ?: return null
+        val changes = now.keys.filter { it in before && before[it] != now[it] }.map { "$it: ${before[it]} -> ${now[it]}" }
+        logger.log("changed since the last reading: ${changes.size}")
+        changes.forEach { logger.log("changed: $it") }
+        return changes
     }
 
     /** Sets the camera's date, time and time zone. */
@@ -610,10 +660,12 @@ class CameraConnectionManager(
         const val PHOTO_FINISH_MS = 45_000L
         const val CLOCK_TOLERANCE_S = 5L
         const val RESTORE_MS = 40_000L
-        const val LAST_PARAM = 0x60
+        const val LAST_PARAM = 0xFF
         val READABLE = listOf(
             "cam_image_effect", "cam_expo_param", "shutter_param", "cam_video_param_v2", "cam_lapse_param", "cam_photo_param_new",
             "cam_custom_mode_params", "camcap_custom_mode", "camcap_sharpness", "camcap_denoise", "camcap_color_mode", "camcap_shutter_max", "camcap_fov",
+            // Places where the Quick Switch list might be.
+            "cam_status", "camcap_mode_profile", "camcap_common", "gui_autorecord_param",
         )
         const val SLOT_SAVE = 0
         const val SLOT_DELETE = 2
@@ -622,6 +674,8 @@ class CameraConnectionManager(
         const val SLOT_LIST_ID = 0x6B00
         const val SLOT_LIST = "cam_custom_mode_params"
         const val CONFIRMED = "confirmed by the camera"
+        const val UNCHANGED = "already up to date, left as it is"
+        val SLOT_VALUES = listOf("cam_image_effect", "cam_expo_param", "cam_video_param_v2", "cam_lapse_param")
         const val SLOT_SETTLE_MS = 1_500L
         const val MODE_SETTLE_MS = 700L
         const val VALUES_MS = 500L

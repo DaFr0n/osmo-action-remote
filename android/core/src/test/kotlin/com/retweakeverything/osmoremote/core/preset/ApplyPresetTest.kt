@@ -162,6 +162,38 @@ class ApplyPresetTest {
         mgr.disconnect()
     }
 
+    @Test fun slotsThatAlreadyMatchAreLeftAlone() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        mgr.storeAll(DefaultPresets.all) {}
+        fun deleted() = fake.dumlReceived.filter { it.cmdId == 0x8E && it.payload[2].toInt() == 0x2F && it.payload[6].toInt() == 2 }.map { it.payload[5].toInt() }
+        assertEquals(emptyList<Int>(), deleted())
+
+        val same = mgr.storeAll(DefaultPresets.all) {}
+        assertEquals(emptyList<Int>(), deleted())
+        assertTrue(same.all { (_, r) -> r.all { it.ok } })
+
+        // Every kind of value counts, and only the changed slots are rewritten.
+        val changed = DefaultPresets.all.map {
+            when (it.slot) { 2 -> it.copy(fps = 3); 4 -> it.copy(intervalTenths = 50); 5 -> it.copy(iso = 800); else -> it }
+        }
+        val results = mgr.storeAll(changed) {}
+        assertEquals(listOf(2, 4, 5), deleted())
+        assertEquals(emptyList<String>(), results.flatMap { (p, r) -> r.filterNot { it.ok }.map { "${p.name}: ${it.name} ${it.detail}" } })
+        mgr.disconnect()
+    }
+
+    @Test fun twoReadingsAreCompared() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        assertEquals(null as Any?, mgr.logSettings {} as Any?)
+        fake.params[0x33] = 1
+        val changes = mgr.logSettings {}.orEmpty()
+        assertEquals("$changes", 1, changes.size)
+        assertTrue(changes.single().startsWith("parameter 0033"))
+        mgr.disconnect()
+    }
+
     @Test fun withoutAModeCommandEachModeGetsItsConnection() = runTest {
         val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; modeOverWifi = false }
         val mgr = connect(fake)

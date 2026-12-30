@@ -77,6 +77,34 @@ class PresetApplier(private val channel: SettingsChannel) {
         return results.toList()
     }
 
+    /**
+     * True only when the camera confirms every value of [p]: anything it does not
+     * report counts as different.
+     */
+    suspend fun holds(p: Preset): Boolean {
+        fun ByteArray.u8(i: Int) = this[i].toInt() and 0xFF
+        fun ByteArray.u16(i: Int) = u8(i) or (u8(i + 1) shl 8)
+        if (p.mode != CameraMode.VIDEO && p.mode != CameraMode.TIMELAPSE) return false
+        val format = channel.reported("cam_video_param_v2")?.takeIf { it.size > 1 } ?: return false
+        if (format.u8(0) != p.resolution || format.u8(1) != p.fps) return false
+        val exposure = channel.reported("cam_expo_param")?.takeIf { it.size > 7 } ?: return false
+        if (p.manual) {
+            val s = p.shutter?.let { Shutter.parse(it) } ?: return false
+            if (exposure.u16(2) != (s.whole or if (s.reciprocal) 0x8000 else 0) || exposure.u8(4) != s.decimal) return false
+            if (p.iso == null || exposure.u8(5) != 3 + doublings(p.iso, 100)) return false
+        }
+        if (p.kelvin != 0 && (channel.reported("cam_image_effect")?.size ?: 0) <= 11) return false
+        if (p.kelvin == 0 && channel.reported("cam_image_effect")?.takeIf { it.size > 9 }?.u8(9) != 0) return false
+        if (p.mode == CameraMode.TIMELAPSE) {
+            val lapse = channel.reported("cam_lapse_param")?.takeIf { it.size > 8 } ?: return false
+            if (lapse.u16(1) != p.intervalTenths || lapse.u16(5) + (lapse.u16(7) shl 16) != (p.durationSeconds ?: 0)) return false
+        } else {
+            val answers = listOf(Param.STABILISATION, Param.FOV, Param.SHUTTER_LIMIT).map { pid -> channel.request(DumlCommands.getParam(pid), attempts = 1)?.let { DumlCommands.paramValue(it, pid) } }
+            if (answers.any { it?.size != 1 }) return false
+        }
+        return differences(p).isEmpty()
+    }
+
     /** What the camera shows now that differs from [p]. Only compares what it reports; changes nothing. */
     suspend fun differences(p: Preset): List<String> = buildList {
         suspend fun compare(name: String, pid: Int, want: Int?) {

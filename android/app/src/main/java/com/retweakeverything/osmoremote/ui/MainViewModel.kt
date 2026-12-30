@@ -161,7 +161,10 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     // ---- presets ----
 
     /** Result of the last preset sent to the camera, until dismissed. */
-    data class ApplyReport(val preset: Preset, val results: List<SettingResult>, val stored: Boolean = false)
+    data class ApplyReport(val preset: Preset, val results: List<SettingResult>, val stored: Boolean = false) {
+        /** False when the slot already held the preset. A slot with settings sent to it has more than its save result. */
+        val rewritten: Boolean get() = results.any { it.name == "Mode" }
+    }
 
     private val _report = MutableStateFlow<ApplyReport?>(null)
     val report: StateFlow<ApplyReport?> = _report
@@ -199,8 +202,14 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun logCameraSettings() = settingsCommand("Reading the camera") {
-        c.connection.logSettings(prompt)
-        say("Done. Open the connection log and share it.")
+        val changes = c.connection.logSettings(prompt)
+        say(
+            when {
+                changes == null -> "First reading done. Change one thing on the camera, then read again."
+                changes.isEmpty() -> "Done. Nothing changed since the last reading."
+                else -> "Done. ${changes.size} changed since the last reading. Share the connection log."
+            },
+        )
     }
 
     fun switchToSlot(slot: Int) = settingsCommand("Switching to C$slot") {

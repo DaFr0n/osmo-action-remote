@@ -122,7 +122,7 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
     allReport?.let { all ->
         AlertDialog(
             onDismissRequest = { vm.dismissAllReport() },
-            title = { Text("${all.count { it.stored }} of ${all.size} presets saved") },
+            title = { Text("${all.count { it.stored }} of ${all.size} presets on the camera") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     all.forEach { r ->
@@ -130,8 +130,14 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
                             "${if (r.stored) "✓" else "✗"} C${r.preset.slot} ${r.preset.name}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                             color = if (r.stored) Palette.text else Palette.warn, modifier = Modifier.padding(top = 6.dp),
                         )
+                        if (r.stored) Text(if (r.rewritten) "Saved" else "Already up to date", color = Palette.dim, fontSize = 13.sp)
                         r.results.filterNot { it.ok }.forEach { Text("✗ ${it.name}: ${it.detail}", color = Palette.warn, fontSize = 13.sp, lineHeight = 18.sp) }
                     }
+                    val rewritten = all.filter { it.stored && it.rewritten }
+                    if (rewritten.isNotEmpty()) Text(
+                        "Check Quick Switch on the camera for ${rewritten.joinToString(", ") { "C${it.preset.slot}" }}.",
+                        color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp),
+                    )
                 }
             },
             confirmButton = { TextButton(onClick = { vm.dismissAllReport() }) { Text("Close") } },
@@ -140,7 +146,7 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
     if (confirmAll) AlertDialog(
         onDismissRequest = { confirmAll = false },
         title = { Text("Save all presets to the camera?") },
-        text = { Text("This deletes what the camera has in ${presets.map { it.slot }.filter { it != 0 }.distinct().sorted().joinToString(", ") { "C$it" }}. The old ones are removed first. It takes about a minute, or a few if the camera needs a second try. Keep the app open and the camera on.") },
+        text = { Text("Slots that already match are left alone. Any other of ${presets.map { it.slot }.filter { it != 0 }.distinct().sorted().joinToString(", ") { "C$it" }} is deleted and saved again, which can take it out of Quick Switch. It takes about a minute, or a few if the camera needs a second try. Keep the app open and the camera on.") },
         confirmButton = { TextButton(onClick = { confirmAll = false; vm.saveAllToCamera() }) { Text("Save all") } },
         dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Cancel") } },
     )

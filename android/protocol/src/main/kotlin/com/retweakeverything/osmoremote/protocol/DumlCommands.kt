@@ -85,7 +85,7 @@ object DumlCommands {
     fun whiteBalance(kelvin: Int) =
         if (kelvin == 0) camera(0x2C, 0, 0, 0, 0, 0) else camera(0x2C, 6, lo(kelvin / 100), hi(kelvin / 100), 0, 0)
     fun colour(code: Int) = camera(0x42, code)
-    /** Shooting mode, with the same codes as R SDK for video, timelapse and photo. Seen on an Action 6. */
+    /** Shooting mode, with the same codes as R SDK for video, timelapse and photo. An Action 4 accepts video and timelapse. */
     fun mode(code: Int) = camera(0xE1, code)
     fun sharpness(v: Int) = camera(0x38, v)
     fun noiseReduction(v: Int) = camera(0x44, v)
