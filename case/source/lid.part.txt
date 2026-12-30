@@ -1,0 +1,74 @@
+partdown 3
+part "Lid" {
+  use board = part("board.part")
+  use tray = part("tray.part")
+  material "PETG"
+  color "#e8742c"
+  made by print(walls: 3, infill: 100)
+  or made by print(process: "SLS"), material "PA12"
+
+  param lid_t = 1 mm in 0.8..2 mm "Lid thickness"
+  param light_d = 2 mm in 1..3.5 mm "Light holes"
+  param slide = 0.2 mm in 0.1..0.4 mm "Gap to the tray's walls"
+  param bite = 0.3 mm in 0.1..0.45 mm "How far the catches reach in"
+  param strip_t = 0.8 mm in 0.6..1.2 mm "Spring thickness"
+  param lip_t = 1.2 mm in 0.8..1.6 mm "Lip thickness"
+  param span = 13 mm in 10..14 mm "Spring length"
+
+  // z = 0 is the lid's underside, which lies on the tray's rim
+  let side = tray.half_in - slide
+  let post_low = tray.rest + board.pcb_t + 0.3 mm - tray.rim
+  let catch_low = tray.catch_z - tray.rim
+
+  sketch plan on xy { outline = rect(2 * tray.half_out, tray.len_in + 2 * tray.wall, center: [0, tray.mid_y], corner: 2 mm) }
+  plate = extrude(plan, lid_t)
+
+  // One lip around the whole lid, broken only for the USB-C socket
+  // why: the user asked for this in place of separate legs, so that the lid isn't weak
+  let lip_front = tray.y_front + slide
+  let lip_back = tray.y_back - slide
+  let low_part = 1 mm
+  sketch lip_plan on xy {
+    outer = rect(2 * side, lip_back - lip_front, center: [0, tray.mid_y], corner: 0.5 mm)
+    middle = rect(2 * (side - lip_t), lip_back - lip_front - lip_t - 0.8 mm, center: [0, tray.mid_y - (lip_t - 0.8 mm) / 2], corner: 0.8 mm)
+    socket = rect(10.6 mm, 4 mm, center: [0.1 mm, lip_front])
+    ring = outer - middle - socket
+  }
+  // why: both ends stop above the antenna and the diode, which are up to 1.1 mm tall
+  lip = extrude(lip_plan, -post_low - low_part, down: true)
+
+  // Along both sides the lip goes deeper, down to just above the board
+  sketch deep_plan on xy {
+    outer = rect(2 * side, lip_back - lip_front, center: [0, tray.mid_y], corner: 0.5 mm)
+    right = rect(lip_t, 40 mm, center: [side - lip_t / 2, 0])
+    both = outer & (right + mirror(right, across: y))
+  }
+  deep_sides = extrude(deep_plan, -post_low, down: true)
+
+  // In the middle of each side the lip is thinner, with a slot above it, so that it can flex and click
+  // why: this spring bends along the printed layers, not across them, where it would crack
+  sketch thin_plan on xy {
+    right = rect(lip_t, span, center: [side - strip_t - lip_t / 2, 0])
+    both = right + mirror(right, across: y)
+  }
+  thinner = cut(thin_plan, depth: 4 mm)
+  sketch slot_plan on yz { window = rect(span, -post_low - 1.6 mm, center: [0, (post_low + 1.6 mm) / 2]) }
+  slots = cut(slot_plan)
+
+  // The catches, sloped both ways so that the lid clicks shut and also opens again
+  let reach = slide + bite
+  sketch catch_plan on xz(1.5 mm) {
+    right = polygon([[side - 0.1 mm, catch_low - 0.3 mm - reach], [side + reach, catch_low - 0.2 mm], [side + reach, catch_low + 0.2 mm], [side - 0.1 mm, catch_low + 0.3 mm + reach]])
+    both = right + mirror(right, across: y)
+  }
+  catches = extrude(catch_plan, 3 mm, down: true)
+
+  // One hole over each light, wider inside so that a small shift doesn't hide it
+  light_holes = hole(plate.bottom, at: [[board.power_x, board.pcb_l / 2 - board.power_y], [board.blue_x, board.pcb_l / 2 - board.blue_y]], d: light_d, countersink_d: light_d + 1.2 mm)
+
+  // Bevel on the print bed
+  top_bevel = chamfer(edges(plate.top, plate.sides), 0.6 mm)
+
+  frame foot = place(origin: [0, 0, 0], z: [0, 0, 1])
+  frame print_bed = place(plate.top, at: [0, 0])
+}

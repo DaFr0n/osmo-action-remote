@@ -1,7 +1,7 @@
 # ESP32 relay firmware (osmo-bridge)
 
-Optional hardware for the Android app. An ESP32 plugged into the phone over
-USB relays the app's camera commands over its own Bluetooth radio. The app
+Optional hardware for the Android app. An ESP32, on a battery or plugged into the
+phone, relays the app's camera commands over its own Bluetooth radio. The app
 keeps all the camera logic; the ESP32 only scans, connects, passes bytes
 through, and sends DJI's wake advertisement.
 
@@ -27,10 +27,21 @@ older boards. A charge-only cable will not work.
 
 ## Flashing
 
-Download the `.bin` for your chip from the
-[latest release](https://github.com/retweakeverything/osmo-action-remote/releases/latest)
-(`SHA256SUMS` is next to it). Each `.bin` is a complete image (bootloader,
-partition table and app): write it at address **`0x0`** with any ESP flasher.
+### Get the firmware
+
+The app needs **osmo-bridge 6** or later for the battery mode. The original
+project's releases do not have it, so take the image from this repository:
+
+1. Sign in to GitHub and open the newest green run of
+   [CI on `main`](https://github.com/DaFr0n/osmo-action-remote/actions/workflows/ci.yml?query=branch%3Amain).
+2. Download **osmo-bridge-firmware** under Artifacts and unzip it.
+3. Use the `.bin` for your chip, for example `osmo-bridge-esp32c3.bin`.
+
+GitHub deletes these after a while. Then run the workflow again, or build it
+yourself (below).
+
+Each `.bin` is a complete image (bootloader, partition table and app): write it at
+address **`0x0`** with any ESP flasher.
 
 ### 1. A web flasher
 
@@ -79,7 +90,7 @@ release BOOT.
 
 Open any serial monitor at 115200 baud and send `HELLO`. It answers
 `HELLO osmo-bridge <version> <bluetooth-address>`. The app checks for exactly
-this line; without it, the app shows "No osmo-bridge firmware answered on USB".
+this line; without it, the app shows "No osmo-bridge firmware answered".
 
 ## Using it with the app
 
@@ -107,6 +118,12 @@ Bluetooth and needs the board only to sleep and wake the camera:
 On a C3 SuperMini the blue LED blinks every three seconds while the board waits
 for the phone, and stays lit while the phone is connected to it or it broadcasts.
 USB commands turn the Bluetooth service off until USB has been idle for a minute.
+
+In the app this is **ESP32 on battery** (the board holds the camera all the time,
+so the camera also wakes after its own button put it to sleep) or **Phone Bluetooth**
+(the board steps in for Sleep and Wake only).
+
+There is a [printable snap case](../case/README.md) for a C3 SuperMini.
 
 Many power banks switch off when so little current is drawn. Use one with a
 low-current mode, or one that also powers something else.

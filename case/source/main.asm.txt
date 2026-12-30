@@ -1,0 +1,9 @@
+partdown 3
+assembly "ESP32-C3 SuperMini snap case" {
+  use tray = part("tray.part")
+  use board = part("board.part")
+  use lid = part("lid.part")
+  joint board_seat = fixed(tray.seat, board.seat, same_way: true)
+  joint lid_seat = fixed(tray.rim_seat, lid.foot, same_way: true)
+  check no_collisions()
+}

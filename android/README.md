@@ -2,7 +2,7 @@
 
 Native Kotlin / Jetpack Compose app. Controls a DJI Osmo Action camera over
 Bluetooth LE using the DJI R SDK protocol verified with `tools/mac-probe`,
-either with the phone's own Bluetooth or through an ESP32 relay on USB
+either with the phone's own Bluetooth or through an ESP32 relay on USB or a battery
 ([`firmware/`](../firmware/README.md)).
 
 ## Modules
@@ -16,18 +16,23 @@ either with the phone's own Bluetooth or through an ESP32 relay on USB
 ## Routes
 
 A `CameraRoute` bundles a scanner, a transport factory and a waker. There are
-two:
+three:
 
 | Route | Scanner / transport | Waker |
 | --- | --- | --- |
 | `phone` (`PhoneRoute`) | `BleCameraScanner`, `BleCameraTransport` | `BleCameraWaker`: the wake advert from the phone |
+| `battery` (`BatteryRoute`) | `BridgeScanner`, `SplitTransport`: remote control through the ESP32 (`BleSerialLink`), settings through the phone | `BridgeWaker` over Bluetooth |
 | `usb` (`BridgeRoute`) | `BridgeScanner`, `BridgeTransport` over `BridgeClient` | `BridgeWaker`: `WAKE` sent to the ESP32 |
 
 `RouteSelector` holds the user's choice; the connection manager, workflow
-engine and UI only ever call the active route. Both routes send the same R SDK
+engine and UI only ever call the active route. All routes send the same R SDK
 bytes and the same wake payload (`protocol/WakeAdvert`). Pairings are stored
 per route (`RoutePairingStore`), because the camera sees the phone and the
 ESP32 as different remotes.
+
+On the `phone` route, `helper()` finds an ESP32 nearby. `CameraConnectionManager`
+then lets it put the camera to sleep and wake it, because an Action 4 only wakes
+for the remote it was last linked to.
 
 The USB link uses [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android)
 3.11.0, which handles the ESP32-C3/S3 built-in USB (CDC-ACM) and CP210x / CH34x

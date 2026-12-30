@@ -133,7 +133,7 @@ private fun RoutePicker(options: List<RouteOption>, current: RouteOption, onSele
     if (!current.needsPhoneBluetooth) {
         val uri = LocalUriHandler.current
         Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = { uri.openUri(Links.RELEASES) }) { Text("Download firmware") }
+            TextButton(onClick = { uri.openUri(Links.FIRMWARE) }) { Text("Get the firmware") }
             TextButton(onClick = { uri.openUri(Links.ESP32_GUIDE) }) { Text("How to flash") }
         }
     }

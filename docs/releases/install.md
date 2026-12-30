@@ -20,4 +20,4 @@ Chrome, an Android flasher app over USB OTG, or
 
 Then plug the board into the phone, choose **ESP32 on USB** on the Connect
 screen, and pair once on the camera. Waking needs camera firmware 01.04.08.10
-or later. Full guide: [firmware/README.md](https://github.com/retweakeverything/osmo-action-remote/tree/main/firmware#flashing).
+or later. Full guide: [firmware/README.md](https://github.com/DaFr0n/osmo-action-remote/tree/main/firmware#flashing).

@@ -1,0 +1,82 @@
+partdown 3
+part "ESP32-C3 SuperMini board" {
+  material "FR4" (density: 1900 kg/m3)
+  color "#1b1b1f"
+  bought
+  designation "ESP32-C3 SuperMini, no header pins"
+
+  param pcb_w = 18 mm in 17.5..18.5 mm "Board width"
+  param pcb_l = 22.52 mm in 22..23 mm "Board length"
+  param pcb_t = 1 mm in 0.8..1.6 mm "Board thickness"
+  param usb_h = 3.15 mm in 3..3.4 mm "USB-C height above the board"
+  param usb_out = 1.5 mm in 1..2 mm "USB-C overhang"
+
+  // rough: light positions are the middle between the maker's drawing and a photo of the user's own board, which agree within 0.4 mm
+  param power_x = 6 mm in 4..8 mm "Red light, across"
+  param power_y = 5.15 mm in 3..8 mm "Red light, from the USB edge"
+  param blue_x = -4.6 mm in -8..0 mm "Blue light, across"
+  param blue_y = 10.9 mm in 8..15 mm "Blue light, from the USB edge"
+
+  let front = -pcb_l / 2
+
+  // The bare board
+  sketch pcb_plan on xy {
+    outline = rect(pcb_w, pcb_l)
+    pads = repeat(circle(d: 0.9 mm), at: mirrored(row(from: [7.62 mm, front + 1.6 mm], to: [7.62 mm, front + 19.38 mm], count: 8), across: y))
+    board = outline - pads
+  }
+  pcb = extrude(pcb_plan, pcb_t)
+
+  // USB-C socket, drawn as its metal shell
+  sketch usb_body on xz(-front + usb_out) {
+    outline = rect(8.95 mm, usb_h, center: [0.1 mm, pcb_t + usb_h / 2], corner: 1.1 mm) + rect(6 mm, 1 mm, center: [0.1 mm, pcb_t + 0.4 mm])
+  }
+  usb = extrude(usb_body, 7.4 mm, down: true)
+  sketch usb_mouth on xz(-front + usb_out) {
+    mouth = rect(8.3 mm, usb_h - 0.65 mm, center: [0.1 mm, pcb_t + usb_h / 2], corner: 0.9 mm)
+    blade = rect(6.7 mm, 0.7 mm, center: [0.1 mm, pcb_t + usb_h / 2])
+    gap = mouth - blade
+  }
+  usb_inside = cut(usb_mouth, depth: 5 mm)
+
+  // Buttons, chip, regulator, crystal and antenna
+  sketch buttons_plan on xy(pcb_t) {
+    boot = rect(4.1 mm, 3 mm, center: [2.75 mm, front + 8.8 mm], corner: 0.2 mm)
+    reset = rect(4.1 mm, 3 mm, center: [-2.75 mm, front + 8.8 mm], corner: 0.2 mm)
+  }
+  buttons = extrude(buttons_plan, 1.4 mm)
+  sketch caps_plan on xy(pcb_t) {
+    boot = circle(d: 1.5 mm, center: [2.75 mm, front + 8.8 mm])
+    reset = circle(d: 1.5 mm, center: [-2.75 mm, front + 8.8 mm])
+  }
+  caps = extrude(caps_plan, 1.9 mm)
+  sketch chip_plan on xy(pcb_t) { chip = rect(5 mm, 5 mm, center: [-0.75 mm, front + 14.5 mm], turn: 45 deg) }
+  chip = extrude(chip_plan, 0.9 mm)
+  sketch power_parts_plan on xy(pcb_t) {
+    regulator = rect(3 mm, 1.6 mm, center: [5.3 mm, front + 12.85 mm])
+    diode = rect(1.3 mm, 1.7 mm, center: [6 mm, front + 1.9 mm])
+  }
+  power_parts = extrude(power_parts_plan, 1.1 mm)
+  sketch crystal_plan on xy(pcb_t) { crystal = rect(3 mm, 2 mm, center: [4.4 mm, front + 17.6 mm], corner: 0.3 mm) }
+  crystal = extrude(crystal_plan, 0.8 mm)
+  sketch antenna_plan on xy(pcb_t) { antenna = rect(6.4 mm, 2.1 mm, center: [0, front + 21.2 mm]) }
+  antenna = extrude(antenna_plan, 1 mm)
+
+  // The two lights
+  sketch power_plan on xy(pcb_t) { led = rect(0.8 mm, 1.6 mm, center: [power_x, front + power_y]) }
+  power_light = extrude(power_plan, 0.6 mm)
+  sketch blue_plan on xy(pcb_t) { led = rect(1.6 mm, 0.8 mm, center: [blue_x, front + blue_y]) }
+  blue_light = extrude(blue_plan, 0.6 mm)
+
+  color usb "#c9ccd1"
+  color usb_inside "#2c2d31"
+  color buttons "#e9e9e6"
+  color caps "#55585e"
+  color chip "#33353a"
+  color power_parts "#33353a"
+  color crystal "#d9c79a"
+  color antenna "#d98880"
+  color power_light "#ff3b30"
+  color blue_light "#2f7bff"
+  frame seat = place(origin: [0, 0, 0], z: [0, 0, 1])
+}
