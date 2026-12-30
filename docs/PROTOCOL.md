@@ -136,7 +136,7 @@ it, reads it again afterwards, and skips parameters the camera does not report.
 | Slowest auto shutter | pid `0034` | `01`-`05` = 1/100 to 1/1600 |
 | Custom mode | pid `002F` | slot, then `00` save current settings, `03` load or `02` delete. `01` is probably overwrite, as the camera's own menu does. An Action 4 accepts the other three, but refuses to save over a slot in use (`E4`), and `cam_custom_mode_params` then lists the slot: an empty one reads `01 03 <slot> FF 00` |
 | Shooting mode | `02/E1` | 1 video, 2 timelapse, 5 photo. An Action 4 accepts 1 and 2 |
-| Quick Switch list | unknown | Not in any readable parameter up to `00FF` or subscribed value tried. Deleting a slot removes it. Overwriting one from the camera's menu adds it |
+| Quick Switch list | unknown | Not in any readable parameter up to `00FF` or subscribed value tried. Deleting a slot removes it. Whether overwriting one keeps or adds it is not known |
 | Image adjustment | pid `0033` | `00` Default, `01` Custom, on an Action 4. On Default it refuses sharpness and noise reduction other than 0 with `E3` |
 | Format | `02/18` | resolution, fps, `00 00 00` |
 | Exposure mode | `02/1E` | `01 00` auto, `04 00` manual |

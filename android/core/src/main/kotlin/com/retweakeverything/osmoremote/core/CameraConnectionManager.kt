@@ -587,7 +587,7 @@ class CameraConnectionManager(
      * Stores the current settings in C[slot], then with [load] switches to it so
      * the camera's status shows it. Null on success, otherwise the reason.
      *
-     * Overwriting is what the camera's own menu does, and that adds the slot to
+     * Overwriting is what the camera's own menu does, and may leave the slot in
      * Quick Switch. The command for it is a guess, so it only counts when the
      * camera then lists the slot with the right [mode], and callers compare the
      * contents. Without [overwrite], a slot in use is deleted first, which takes
