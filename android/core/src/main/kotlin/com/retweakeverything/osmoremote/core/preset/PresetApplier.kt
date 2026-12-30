@@ -6,6 +6,7 @@ import com.retweakeverything.osmoremote.protocol.DumlCommands
 import com.retweakeverything.osmoremote.protocol.DumlCommands.Param
 import com.retweakeverything.osmoremote.protocol.DumlRequest
 import com.retweakeverything.osmoremote.protocol.Shutter
+import kotlinx.coroutines.delay
 
 /** What happened to one setting. */
 data class SettingResult(val name: String, val ok: Boolean, val detail: String)
@@ -56,7 +57,7 @@ class PresetApplier(private val request: suspend (DumlRequest) -> ByteArray?) {
         }
         p.kelvin?.let { command("White balance", if (it == 0) "Auto" else "${it}K", DumlCommands.whiteBalance(it)) }
         if (video) {
-            p.sharpness?.let { command("Sharpness", "$it", DumlCommands.sharpness(it)) }
+            p.sharpness?.let { sharpness(it) }
             p.noiseReduction?.let { command("Noise reduction", "$it", DumlCommands.noiseReduction(it)) }
         }
         if (timelapse && p.intervalTenths != null) {
@@ -81,6 +82,25 @@ class PresetApplier(private val request: suspend (DumlRequest) -> ByteArray?) {
             throw CommandException("the camera paired but ignores settings commands")
         }
         return reply
+    }
+
+    /**
+     * An Action 4 knows the one-byte command but refused its value. When that
+     * happens, use the shape the camera itself reports, and ask what it offers so
+     * the log shows it.
+     */
+    private suspend fun sharpness(value: Int) {
+        val refused = ask(DumlCommands.sharpness(value))?.firstOrNull()?.toInt()?.and(0xFF)
+        if (refused == 0) { results += SettingResult("Sharpness", true, "$value"); return }
+        val body = ask(DumlCommands.getSharpness())?.takeIf { it.size > 2 && it[0].toInt() == 0 }?.drop(1)?.toByteArray()
+        if (body != null) {
+            body[0] = value.toByte()
+            if (ask(DumlCommands.sharpnessRaw(body))?.firstOrNull()?.toInt() == 0) { results += SettingResult("Sharpness", true, "$value"); return }
+        }
+        ask(DumlCommands.subscribe("camcap_sharpness", 0x69DF))
+        ask(DumlCommands.subscribe("cam_image_effect", 0x69E0))
+        delay(LISTEN_MS)
+        results += SettingResult("Sharpness", false, refused?.let { DumlCommands.refusal(it) } ?: "no answer")
     }
 
     /** Sends [alternatives] in turn until one is accepted. */
@@ -120,4 +140,6 @@ class PresetApplier(private val request: suspend (DumlRequest) -> ByteArray?) {
     }
 
     private fun doublings(value: Int, base: Int): Int = (value / base).countTrailingZeroBits()
+
+    private companion object { const val LISTEN_MS = 800L }
 }

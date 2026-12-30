@@ -73,10 +73,18 @@ class ApplyPresetTest {
         fake.wifi.staleSessions = 2
         mgr.setClock(CameraClock(120, "Europe/Madrid") { 1_785_080_526L }) { asked++ }
         assertEquals("camera approval, then Wi-Fi", 2, asked)
-        assertTrue(fake.dumlReceived.any { it.cmdSet == 0x00 && it.cmdId == 0x6A && it.receiver == 0x28 })
+        assertTrue(fake.dumlReceived.any { it.cmdSet == 0x02 && it.cmdId == 0x54 && it.payload.size == 9 })
         // The remote works again afterwards.
         mgr.startRecording()
         assertTrue(mgr.status.value!!.isCapturing)
+        mgr.disconnect()
+    }
+
+    @Test fun sharpnessFollowsTheShapeTheCameraReports() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; sharpnessBytes = 2 }
+        val mgr = connect(fake)
+        assertEquals(emptyList<String>(), mgr.applyPreset(preset("everyday")) {}.filterNot { it.ok }.map { it.name })
+        assertEquals("ff00", fake.sent(0x38))
         mgr.disconnect()
     }
 

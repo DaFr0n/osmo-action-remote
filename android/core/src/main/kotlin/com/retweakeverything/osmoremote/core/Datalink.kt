@@ -135,6 +135,8 @@ class Datalink(
         readCursors(p)
         for (f in DumlAssembler().feed(p)) {
             if (heard.add((f.cmdSet shl 8) or f.cmdId)) logger.log("wifi heard %02x/%02x flags=%02x len=%d".format(f.cmdSet, f.cmdId, f.flags, f.payload.size))
+            // Values asked for by name: rare, and the log is where they are read.
+            if (!f.isResponse && f.cmdSet == 0x00 && f.cmdId == 0x99) logger.log("wifi value ${f.payload.toHex().take(400)}")
             // An empty reply only confirms delivery; the real one follows.
             if (f.isResponse && f.payload.isNotEmpty()) pending[f.seq]?.complete(f.payload)
         }

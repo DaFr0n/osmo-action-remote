@@ -11,7 +11,19 @@ class DumlTest {
 
     @Test fun clockMatchesCapture() = assertEquals(
         "55270415022828f740006a0100ce2a666a0000000078000d4575726f70652f4d61647269640c0e",
-        frame(DumlCommands.setClock(0x6A662ACE, 120, "Europe/Madrid"), 0xF728),
+        frame(DumlCommands.unixClock(0x6A662ACE, 120, "Europe/Madrid"), 0xF728),
+    )
+
+    /** Layout from a Pocket 2 capture and from DJI's older drones. */
+    @Test fun clockAsLocalTime() {
+        val t = 1_798_628_730L // 2026-12-30 11:05:30 UTC
+        assertEquals("ea070c1e0b051e", DumlCommands.localTime(t, 0).toHex())
+        assertEquals("ea070c1e0c051e3c00", DumlCommands.clockCommands(t, 60, "Europe/Paris")[1].payload.toHex())
+    }
+
+    @Test fun subscriptionNamesTheValue() = assertEquals(
+        "02020000df690000000000" + "10000a00" + "63616d5f737461747573" + "00000000",
+        DumlCommands.subscribe("cam_status", 0x69DF).payload.toHex(),
     )
 
     @Test fun parametersMatchCapture() {

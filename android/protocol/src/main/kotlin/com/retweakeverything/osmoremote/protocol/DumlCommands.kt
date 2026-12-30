@@ -1,5 +1,8 @@
 package com.retweakeverything.osmoremote.protocol
 
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+
 /** One DUML request, without the session's sequence number. */
 class DumlRequest(val receiver: Int, val cmdSet: Int, val cmdId: Int, val payload: ByteArray)
 
@@ -93,7 +96,32 @@ object DumlCommands {
     fun photoStorage(raw: Boolean) = camera(0x16, if (raw) 2 else 1)
 
     // ---- clock ----
-    fun setClock(epochSeconds: Long, utcOffsetMinutes: Int, zoneId: String): DumlRequest {
+
+    /**
+     * Ways to set the clock, best first. Which one a camera knows depends on its
+     * age: an Action 4 answers `E0` to the first, which newer models use.
+     */
+    fun clockCommands(epochSeconds: Long, utcOffsetMinutes: Int, zoneId: String): List<DumlRequest> {
+        val local = localTime(epochSeconds, utcOffsetMinutes)
+        val offset = byteArrayOf(lo(utcOffsetMinutes).toByte(), hi(utcOffsetMinutes).toByte())
+        return listOf(
+            unixClock(epochSeconds, utcOffsetMinutes, zoneId),
+            DumlRequest(CAMERA, 0x02, 0x54, local + offset), // Mimo to a Pocket 2
+            DumlRequest(CAMERA, 0x02, 0x54, local),
+            DumlRequest(SYSTEM, 0x00, 0x4A, local), // DJI's older drones
+            DumlRequest(CAMERA, 0x00, 0x4A, local),
+        )
+    }
+
+    fun getClock() = camera(0x55)
+
+    /** Year:2, month, day, hour, minute, second, in the camera's own time zone. */
+    fun localTime(epochSeconds: Long, utcOffsetMinutes: Int): ByteArray {
+        val t = LocalDateTime.ofEpochSecond(epochSeconds, 0, ZoneOffset.ofTotalSeconds(utcOffsetMinutes * 60))
+        return bytes(lo(t.year), hi(t.year), t.monthValue, t.dayOfMonth, t.hour, t.minute, t.second)
+    }
+
+    fun unixClock(epochSeconds: Long, utcOffsetMinutes: Int, zoneId: String): DumlRequest {
         val zone = zoneId.toByteArray(Charsets.US_ASCII)
         val p = ByteArray(13 + zone.size)
         p[0] = 1
@@ -102,6 +130,21 @@ object DumlCommands {
         p[12] = zone.size.toByte()
         zone.copyInto(p, 13)
         return DumlRequest(SYSTEM, 0x00, 0x6A, p)
+    }
+
+    // ---- finding out what a camera supports ----
+    fun getSharpness() = camera(0x39)
+    fun sharpnessRaw(body: ByteArray) = DumlRequest(CAMERA, 0x02, 0x38, body)
+
+    /** Asks for a named value, such as `camcap_sharpness`. It arrives as separate `00/99` messages. */
+    fun subscribe(name: String, id: Int): DumlRequest {
+        val n = name.toByteArray(Charsets.US_ASCII)
+        val head = ByteArray(15)
+        head[0] = 2; head[1] = 2
+        head.putU32(4, id.toLong())
+        head.putU16(11, n.size + 6)
+        head.putU16(13, n.size)
+        return DumlRequest(SYSTEM, 0x00, 0x99, head + n + ByteArray(4))
     }
 
     fun refusal(code: Int): String = when (code) {

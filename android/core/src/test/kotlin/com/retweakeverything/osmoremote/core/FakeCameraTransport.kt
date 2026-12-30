@@ -94,6 +94,7 @@ class FakeCameraTransport(
     var refuseAppLinks = 0
     var needsApproval = false
     val params = mutableMapOf(0x00 to 0, 0x08 to 0, 0x09 to 2, 0x0F to 7, 0x34 to 0)
+    var sharpnessBytes = 1
     val refusedCommands = mutableSetOf<Int>()
     val dumlReceived = mutableListOf<DumlFrame>()
     val savedSlots = mutableSetOf<Int>()
@@ -187,8 +188,11 @@ class FakeCameraTransport(
             }
             f.cmdSet == 0x07 && f.cmdId == 0x07 -> text("OsmoAction4-TEST")
             f.cmdSet == 0x07 && f.cmdId == 0x0E -> text("secret12")
+            f.cmdSet == 0x00 && f.cmdId == 0x6A -> answer(0xE0) // seen on an Action 4
             f.cmdSet != 0x02 -> answer(0)
             f.cmdId in refusedCommands -> answer(0xE0)
+            f.cmdId == 0x38 && b.size != sharpnessBytes -> answer(0xE3)
+            f.cmdId == 0x39 -> emit(f.reply(ByteArray(1 + sharpnessBytes)).encode())
             f.cmdId == 0x8E -> {
                 val pid = b[2] or (b[3] shl 8)
                 val known = params[pid]

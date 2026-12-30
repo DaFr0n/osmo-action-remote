@@ -418,10 +418,17 @@ class CameraConnectionManager(
 
     /** Null on success, otherwise the reason. */
     private suspend fun sendClock(d: SettingsChannel, clock: CameraClock): String? {
+        var problem = "no answer"
         // Read the time only now: opening the link may have taken a minute.
-        val reply = d.request(DumlCommands.setClock(clock.epochSeconds(), clock.utcOffsetMinutes, clock.zoneId)) ?: return "no answer"
-        val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
-        return if (code == 0) null else DumlCommands.refusal(code)
+        for (r in DumlCommands.clockCommands(clock.epochSeconds(), clock.utcOffsetMinutes, clock.zoneId)) {
+            val code = d.request(r, attempts = 1)?.firstOrNull()?.toInt()?.and(0xFF) ?: continue
+            if (code == 0) {
+                d.request(DumlCommands.getClock(), attempts = 1) // for the log only: its layout is not documented
+                return null
+            }
+            problem = DumlCommands.refusal(code)
+        }
+        return problem
     }
 
     override suspend fun sleep() {
