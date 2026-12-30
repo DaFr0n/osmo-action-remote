@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -761,7 +763,7 @@ class CameraConnectionManager(
             connect(device)
             throw CommandException("ESP32 not found. Check that it has power, or press the camera's power button")
         } else if (_state.value is ConnectionState.Ready) {
-            route().waker.wake(device)
+            callUntilItReacts(device)
         } else {
             // Reconnecting to a sleeping camera cannot work and keeps the radio busy.
             leaveOwnLink(device)
@@ -774,6 +776,19 @@ class CameraConnectionManager(
         // The camera answers on the same link (or after a reconnect) with an awake status push.
         withTimeoutOrNull(if (helper != null) wakeConfirmMs + RECONNECT_MS else wakeConfirmMs) { status.first { it != null && !it.sleeping } }
             ?: throw CommandException("camera did not wake up")
+    }
+
+    /** A waking camera reports it on the link, or drops the link and comes back. */
+    private suspend fun callUntilItReacts(device: CameraDevice) {
+        val waker = route().waker
+        for (attempt in 1..waker.attempts) {
+            if (attempt > 1) logger.log("wake: no reaction, calling again ($attempt)")
+            waker.wake(device)
+            val reacted = withTimeoutOrNull(REACTION_MS) {
+                merge(status.filter { it != null && !it.sleeping }, _state.filter { it !is ConnectionState.Ready }).first()
+            }
+            if (reacted != null) return
+        }
     }
 
     private suspend fun findHelper(): CameraRoute? = try {
@@ -860,6 +875,7 @@ class CameraConnectionManager(
         const val CLOCK_TOLERANCE_S = 5L
         const val RESTORE_MS = 40_000L
         const val HELPER_STATUS_MS = 3_000L
+        const val REACTION_MS = 1_000L
         const val RECONNECT_MS = 15_000L
         const val LAST_PARAM = 0x60
         val READABLE = listOf(

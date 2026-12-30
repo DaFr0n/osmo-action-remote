@@ -252,6 +252,22 @@ class CameraConnectionTest {
         mgr.disconnect()
     }
 
+    @Test fun aCameraThatIgnoresTheFirstCallIsCalledAgain() = runTest {
+        val fake = FakeCameraTransport(backgroundScope)
+        val route = FakeRoute({ fake }).apply { wakeAttempts = 10 }
+        // As an Action 4 does it: the link drops, and it is awake on the next one.
+        route.wakes = { if (route.wakeCalls == 3) { fake.sleeping = false; fake.dropLink() } }
+        val mgr = CameraConnectionManager({ route }, InMemoryPairingStore(), backgroundScope)
+        mgr.connect(device)
+        withTimeout(5_000) { mgr.ready.first { it } }
+        mgr.sleep()
+        withTimeout(2_000) { mgr.status.first { it?.sleeping == true } }
+        mgr.wake()
+        assertEquals("no calls once it is awake", 3, route.wakeCalls)
+        assertEquals(false, mgr.status.value!!.sleeping)
+        mgr.disconnect()
+    }
+
     @Test fun wakeIsANoOpWhenAwake() = runTest {
         val fake = FakeCameraTransport(backgroundScope)
         val route = FakeRoute({ fake })

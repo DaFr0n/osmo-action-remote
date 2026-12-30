@@ -2,6 +2,9 @@ package com.retweakeverything.osmoremote.core
 
 /** Sends DJI's wake advertisement for [device]. Returns once it has been broadcast. */
 interface CameraWaker {
+    /** How often a camera that does not react is worth calling. */
+    val attempts: Int get() = 1
+
     suspend fun wake(device: CameraDevice)
 }
 

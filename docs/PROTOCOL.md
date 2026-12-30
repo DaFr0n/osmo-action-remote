@@ -223,6 +223,11 @@ cannot take over any more, because a sleeping camera does not accept new
 connections (seen twice). The "ESP32 on battery" route avoids that by keeping the
 ESP32 linked all the time, with the phone stepping in for DUML settings only.
 
+With the ESP32 linked, a camera put to sleep with its button ignored the first
+3 s broadcast (16 s or less after going to sleep, and 22 s or less) and woke on an
+identical one 46 s and 68 s later. After `0x00/0x1A` it woke at once. Whether it needs time or
+a second broadcast is not known, so the app repeats until the camera reacts.
+
 ### Not a wake method
 
 - `0x00/0x1A` with `00` over the link while asleep: no reply.

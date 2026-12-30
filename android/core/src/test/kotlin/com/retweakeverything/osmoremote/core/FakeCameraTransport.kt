@@ -432,7 +432,9 @@ class FakeRoute(
     override val scanner: CameraScanner = object : CameraScanner {
         override fun scan() = kotlinx.coroutines.flow.emptyFlow<List<DiscoveredCamera>>()
     }
+    var wakeAttempts = 1
     override val waker: CameraWaker = object : CameraWaker {
+        override val attempts get() = wakeAttempts
         override suspend fun wake(device: CameraDevice) { wakeCalls++; wakes(device) }
     }
     override fun newTransport(): CameraTransport = transport()

@@ -91,6 +91,9 @@ class BridgeTransport(private val client: BridgeClient) : CameraTransport {
 }
 
 class BridgeWaker(private val client: BridgeClient) : CameraWaker {
+    // About a minute. Put to sleep with its own button, an Action 4 ignored the first broadcast twice, and took the next one.
+    override val attempts: Int = 10
+
     override suspend fun wake(device: CameraDevice) {
         client.open()
         try {
