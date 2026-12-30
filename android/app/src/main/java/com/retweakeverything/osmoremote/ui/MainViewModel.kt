@@ -8,6 +8,7 @@ import com.retweakeverything.osmoremote.core.CameraDevice
 import com.retweakeverything.osmoremote.core.ConnectionState
 import com.retweakeverything.osmoremote.core.DiscoveredCamera
 import com.retweakeverything.osmoremote.core.preset.Preset
+import com.retweakeverything.osmoremote.core.preset.SettingResult
 import com.retweakeverything.osmoremote.core.workflow.Templates
 import com.retweakeverything.osmoremote.core.workflow.Workflow
 import com.retweakeverything.osmoremote.core.workflow.WorkflowJson
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import java.time.ZonedDateTime
 import java.util.UUID
 
 /** Thin adapter between the UI and the app container. No protocol logic here. */
@@ -140,23 +142,64 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
 
     // ---- presets ----
 
-    fun switchTo(preset: Preset) {
-        // A running workflow is sending its own commands; do not interleave with it.
-        if (c.runner.isRunning) { say("Stop the workflow before switching preset"); return }
-        command("Switching to ${preset.slotLabel}") {
-            if (preset.slot == 0) c.connection.setMode(preset.mode) else c.connection.selectCustomMode(preset.slot)
-            say("Camera is on ${preset.slotLabel}")
-        }
+    /** Result of the last preset sent to the camera, until dismissed. */
+    data class ApplyReport(val preset: Preset, val results: List<SettingResult>)
+
+    private val _report = MutableStateFlow<ApplyReport?>(null)
+    val report: StateFlow<ApplyReport?> = _report
+
+    private val askApproval = { say("Accept the request on the camera's screen") }
+
+    /** A running workflow sends its own commands; do not interleave with it. */
+    private fun settingsCommand(label: String, block: suspend () -> Unit) {
+        if (c.runner.isRunning) say("Stop the workflow first") else command(label, block)
+    }
+
+    fun applyPreset(preset: Preset) = settingsCommand("Sending ${preset.name}") {
+        _report.value = ApplyReport(preset, c.connection.applyPreset(preset, askApproval))
+    }
+
+    fun dismissReport() { _report.value = null }
+
+    fun saveToSlot(slot: Int) = settingsCommand("Saving to C$slot") {
+        val confirmed = c.connection.saveCustomMode(slot, askApproval)
+        say(if (confirmed) "Saved to C$slot on the camera" else "The camera accepted it, but C$slot is not confirmed. Check it on the camera.")
+    }
+
+    fun switchToSlot(slot: Int) = settingsCommand("Switching to C$slot") {
+        c.connection.selectCustomMode(slot)
+        say("Camera is on C$slot")
+    }
+
+    fun newPreset(from: Preset? = null): Preset {
+        val id = UUID.randomUUID().toString()
+        return from?.copy(id = id, name = "${from.name} copy", slot = 0)
+            ?: Preset(
+                id, "New preset", CameraMode.VIDEO, resolution = 16, fps = 3, eis = 1, fov = 1,
+                evThirds = 0, isoMax = 1600, kelvin = 0,
+            )
     }
 
     fun savePreset(preset: Preset) = viewModelScope.launch {
         c.presets.save(preset)
-        say("Saved ${preset.slotLabel} in the app")
+        say("Saved \"${preset.name}\"")
     }
+
+    fun deletePreset(preset: Preset) = viewModelScope.launch { c.presets.delete(preset.id) }
 
     fun resetPresets() = viewModelScope.launch {
         c.presets.reset()
         say("Presets reset")
+    }
+
+    // ---- clock ----
+
+    /** Sets the camera to [time], or to the phone's time at the moment of sending when null. */
+    fun setCameraClock(time: ZonedDateTime? = null) = settingsCommand("Setting the clock") {
+        val sent = time ?: ZonedDateTime.now()
+        // Pairing can take a while; the phone's time is read again once it is done.
+        c.connection.setClock({ (time ?: ZonedDateTime.now()).toEpochSecond() }, sent.offset.totalSeconds / 60, sent.zone.id, askApproval)
+        say("The camera accepted the new date and time. Check its screen.")
     }
 
     private fun command(label: String, block: suspend () -> Unit) {

@@ -1,5 +1,9 @@
 package com.retweakeverything.osmoremote.ui
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.content.Context
+import android.text.format.DateFormat
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -29,12 +33,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.retweakeverything.osmoremote.core.ConnectionState
+import java.time.ZonedDateTime
 
 @Composable
 fun ManageScreen(vm: MainViewModel, onShowLog: () -> Unit, onClose: () -> Unit) {
@@ -66,6 +72,18 @@ fun ManageScreen(vm: MainViewModel, onShowLog: () -> Unit, onClose: () -> Unit) 
             "Keeps the link up with a notification so the camera stays connected with the screen off. Running workflows always keep it alive.",
             keep,
         ) { vm.setKeepAlive(it) }
+
+        SectionLabel("Camera clock")
+        Text(
+            "Sets the camera's date, time and time zone. Recorded files are stamped with it.",
+            color = Palette.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 10.dp),
+        )
+        val canSetClock = ready != null && busy == null && status?.sleeping != true && status?.isCapturing != true
+        val context = LocalContext.current
+        PrimaryButton(if (busy == "Setting the clock") "Setting…" else "Set to this phone's time", enabled = canSetClock) { vm.setCameraClock() }
+        Spacer(Modifier.height(10.dp))
+        GhostButton("Choose date and time", enabled = canSetClock) { pickDateTime(context) { vm.setCameraClock(it) } }
+        Spacer(Modifier.height(8.dp))
 
         SectionLabel("Power")
         Text(
@@ -100,6 +118,22 @@ fun ManageScreen(vm: MainViewModel, onShowLog: () -> Unit, onClose: () -> Unit) 
         confirmButton = { TextButton(onClick = { confirmSleep = false; vm.sleepCamera() }) { Text("Sleep") } },
         dismissButton = { TextButton(onClick = { confirmSleep = false }) { Text("Cancel") } },
     )
+}
+
+/** The phone's own date picker followed by its time picker. */
+private fun pickDateTime(context: Context, onPicked: (ZonedDateTime) -> Unit) {
+    val now = ZonedDateTime.now()
+    DatePickerDialog(
+        context,
+        { _, year, month, day ->
+            TimePickerDialog(
+                context,
+                { _, hour, minute -> onPicked(ZonedDateTime.of(year, month + 1, day, hour, minute, 0, 0, now.zone)) },
+                now.hour, now.minute, DateFormat.is24HourFormat(context),
+            ).show()
+        },
+        now.year, now.monthValue - 1, now.dayOfMonth,
+    ).show()
 }
 
 @Composable

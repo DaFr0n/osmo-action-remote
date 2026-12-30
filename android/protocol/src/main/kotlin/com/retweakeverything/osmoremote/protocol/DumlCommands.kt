@@ -1,0 +1,116 @@
+package com.retweakeverything.osmoremote.protocol
+
+/** One DUML request, without the session's sequence number. */
+class DumlRequest(val receiver: Int, val cmdSet: Int, val cmdId: Int, val payload: ByteArray)
+
+/**
+ * Requests decoded from DJI Mimo by OpenPocketCine and Osmosis, see
+ * docs/PROTOCOL.md. Most were captured on other Osmo cameras, so callers must
+ * check every reply and never assume a value was applied.
+ */
+object DumlCommands {
+    const val APP = 0x02
+    private const val CAMERA = 0x01
+    private const val WIFI = 0x07
+    private const val SYSTEM = 0x28
+    private const val SESSION = 0xF0
+
+    /** Parameter ids for [getParam] and [setParam]. */
+    object Param {
+        const val PRO_MODE = 0x0000
+        const val STABILISATION = 0x0008
+        const val FOV = 0x0009
+        const val ISO_LIMIT = 0x000F
+        const val CUSTOM_MODE = 0x002F
+        const val SHUTTER_LIMIT = 0x0034
+    }
+
+    private fun camera(id: Int, vararg bytes: Int) = DumlRequest(CAMERA, 0x02, id, bytes(*bytes))
+    private fun bytes(vararg v: Int) = ByteArray(v.size) { v[it].toByte() }
+    private fun lo(v: Int) = v and 0xFF
+    private fun hi(v: Int) = (v shr 8) and 0xFF
+
+    // ---- session ----
+    fun openSession() = DumlRequest(SESSION, 0x00, 0x2B, bytes(0x04, 0x00))
+    fun keepAlive() = DumlRequest(SESSION, 0x00, 0x2B, bytes(0x01, 0x01))
+    fun pair(identity: String) = DumlRequest(WIFI, 0x07, 0x45, packString(identity) + packString("osmo"))
+
+    /** Wakes an Osmo Nano. Not known to work on an Action 4. */
+    fun wake() = DumlRequest(0x1C, 0x53, 0x10, ByteArray(4))
+
+    private fun packString(s: String) = s.toByteArray().let { byteArrayOf(it.size.toByte()) + it }
+
+    // ---- parameters ----
+    fun getParam(pid: Int) = camera(0x8E, 0x00, 0x01, lo(pid), hi(pid))
+    fun setParam(pid: Int, vararg value: Int) = camera(0x8E, 0x01, 0x01, lo(pid), hi(pid), value.size, *value)
+
+    /** The value bytes of a [getParam] reply, or null when the camera refused it. */
+    fun paramValue(reply: ByteArray, pid: Int): List<Int>? {
+        if (reply.size < 6 || reply.getU8(0) != 0 || reply.getU16(3) != pid) return null
+        val n = reply.getU8(5)
+        return if (reply.size < 6 + n) null else List(n) { reply.getU8(6 + it) }
+    }
+
+    // ---- shooting settings ----
+    fun format(resolution: Int, fps: Int) = camera(0x18, resolution, fps, 0, 0, 0)
+    fun exposureMode(manual: Boolean) = camera(0x1E, if (manual) 4 else 1, 0)
+
+    /** [index]: 0 is Auto, 3 is ISO 100, and each step doubles. */
+    fun iso(index: Int) = camera(0x2A, index)
+    fun shutter(s: Shutter) = camera(0x28, 0x01, lo(s.whole), hi(s.whole) or (if (s.reciprocal) 0x80 else 0), s.decimal, 0, 0, 0x40)
+
+    /** Exposure compensation in thirds of a stop, -9..9. */
+    fun ev(thirds: Int) = camera(0x2E, 16 + thirds)
+
+    /** [kelvin] 0 is Auto. */
+    fun whiteBalance(kelvin: Int) =
+        if (kelvin == 0) camera(0x2C, 0, 0, 0, 0, 0) else camera(0x2C, 6, lo(kelvin / 100), hi(kelvin / 100), 0, 0)
+    fun colour(code: Int) = camera(0x42, code)
+    fun sharpness(v: Int) = camera(0x38, v)
+    fun noiseReduction(v: Int) = camera(0x44, v)
+
+    /** Video only; [durationSeconds] 0 is unlimited. */
+    fun timelapse(intervalTenths: Int, durationSeconds: Int) = camera(
+        0x6C, 0x04, 0x00, 0x00, lo(intervalTenths), hi(intervalTenths),
+        lo(durationSeconds), hi(durationSeconds), hi(durationSeconds shr 8), hi(durationSeconds shr 16),
+        0, 0, 0, 0, 0, 0, 0,
+    )
+    fun photoLarge43() = camera(0x12, 0x04, 0x00)
+    fun photoStorage(raw: Boolean) = camera(0x16, if (raw) 2 else 1)
+
+    // ---- clock ----
+    fun setClock(epochSeconds: Long, utcOffsetMinutes: Int, zoneId: String): DumlRequest {
+        val zone = zoneId.toByteArray(Charsets.US_ASCII)
+        val p = ByteArray(13 + zone.size)
+        p[0] = 1
+        for (i in 0 until 8) p[2 + i] = (epochSeconds shr (8 * i)).toByte()
+        p.putU16(10, utcOffsetMinutes)
+        p[12] = zone.size.toByte()
+        zone.copyInto(p, 13)
+        return DumlRequest(SYSTEM, 0x00, 0x6A, p)
+    }
+
+    fun refusal(code: Int): String = when (code) {
+        0xD8 -> "not ready"
+        0xD9 -> "not possible in this mode"
+        0xDF, 0xE3 -> "value not accepted"
+        0xE0 -> "not supported by this camera"
+        else -> "refused"
+    } + " (0x%02x)".format(code)
+}
+
+/** A shutter speed in the camera's form: "1/240", "1/12.5", "20s" or "1.3s". */
+data class Shutter(val whole: Int, val decimal: Int, val reciprocal: Boolean) {
+    companion object {
+        private val pattern = Regex("""(1/)?(\d{1,5})(?:\.(\d{1,2}))?(s?)""")
+
+        fun parse(text: String): Shutter? {
+            val m = pattern.matchEntire(text.trim().lowercase()) ?: return null
+            val reciprocal = m.groupValues[1].isNotEmpty()
+            if (reciprocal == m.groupValues[4].isNotEmpty()) return null
+            val whole = m.groupValues[2].toInt()
+            if (whole == 0 || whole > if (reciprocal) 8000 else 30) return null
+            return Shutter(whole, m.groupValues[3].ifEmpty { "0" }.toInt(), reciprocal)
+        }
+    }
+}

@@ -45,6 +45,7 @@ class BleCameraTransport(
 
     private var gatt: BluetoothGatt? = null
     private var writeChar: BluetoothGattCharacteristic? = null
+    private var notifyChar: BluetoothGattCharacteristic? = null
     private var setupDone = CompletableDeferred<Unit>()
     private val writeAcks = Channel<Int>(Channel.CONFLATED)
     private val notifyQueue = ArrayDeque<BluetoothGattCharacteristic>()
@@ -86,6 +87,15 @@ class BleCameraTransport(
         }
     }
 
+    override suspend fun armAppProtocol() {
+        val g = gatt ?: return
+        val c = notifyChar ?: return
+        while (writeAcks.tryReceive().isSuccess) { /* drain stale acks */ }
+        val started = startWrite(g, c, byteArrayOf(0x01, 0x00), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+        if (started) withTimeoutOrNull(ARM_TIMEOUT_MS) { writeAcks.receive() }
+        logger.log("ble: app protocol arm write started=$started")
+    }
+
     override suspend fun disconnect() {
         closing = true
         gatt?.disconnect()
@@ -108,12 +118,15 @@ class BleCameraTransport(
     }
 
     @Suppress("DEPRECATION")
-    private fun startWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, chunk: ByteArray): Boolean =
+    private fun startWrite(
+        g: BluetoothGatt, c: BluetoothGattCharacteristic, chunk: ByteArray,
+        type: Int = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+    ): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            g.writeCharacteristic(c, chunk, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) ==
+            g.writeCharacteristic(c, chunk, type) ==
                 BluetoothStatusCodes.SUCCESS
         } else {
-            c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            c.writeType = type
             c.value = chunk
             g.writeCharacteristic(c)
         }
@@ -122,6 +135,7 @@ class BleCameraTransport(
         gatt?.close()
         gatt = null
         writeChar = null
+        notifyChar = null
         notifyQueue.clear()
     }
 
@@ -182,7 +196,7 @@ class BleCameraTransport(
             }
             writeChar = service.getCharacteristic(WRITE_CHAR) ?: run { fail("fff5 not found"); return }
             notifyQueue.clear()
-            service.getCharacteristic(NOTIFY_CHAR)?.let { notifyQueue.addLast(it) }
+            service.getCharacteristic(NOTIFY_CHAR)?.let { notifyChar = it; notifyQueue.addLast(it) }
                 ?: run { fail("fff4 not found"); return }
             enableNextNotification(g)
         }
@@ -221,6 +235,7 @@ class BleCameraTransport(
         const val TARGET_MTU = 247
         const val SETUP_TIMEOUT_MS = 15_000L
         const val WRITE_ACK_TIMEOUT_MS = 500L
+        const val ARM_TIMEOUT_MS = 2_000L
         const val WRITE_RETRIES = 10
         const val BUSY_BACKOFF_MS = 20L
 

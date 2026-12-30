@@ -13,11 +13,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -34,19 +33,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.retweakeverything.osmoremote.core.ConnectionState
 import com.retweakeverything.osmoremote.core.preset.Preset
-import com.retweakeverything.osmoremote.core.preset.PresetSetting
-import com.retweakeverything.osmoremote.core.preset.StatusLabels
+import com.retweakeverything.osmoremote.core.preset.SettingLabels
 import com.retweakeverything.osmoremote.core.preset.describeSettings
-import com.retweakeverything.osmoremote.core.preset.isActive
 import com.retweakeverything.osmoremote.core.preset.mismatches
+import com.retweakeverything.osmoremote.core.preset.rows
 import com.retweakeverything.osmoremote.protocol.CameraMode
 import com.retweakeverything.osmoremote.protocol.CameraStatus
+import com.retweakeverything.osmoremote.protocol.Shutter
 
 @Composable
 fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
@@ -54,21 +52,24 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
     val state by vm.connection.collectAsStateWithLifecycle()
     val latest by vm.status.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val report by vm.report.collectAsStateWithLifecycle()
     var confirmReset by remember { mutableStateOf(false) }
-    // Presets stay readable without a camera; only switching and checking need one.
+    var confirmSave by remember { mutableStateOf<Int?>(null) }
+    // Presets can be edited without a camera; only sending them needs one.
     val status = latest.takeIf { state is ConnectionState.Ready }
+    val canSend = status != null && busy == null && !status.isCapturing && !status.sleeping
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
         Title("Presets")
-        Subtitle("Tap a card for its full settings. Edits here are your record: change them on the camera as well, then save them to the same C slot.")
+        Subtitle("Apply sends the settings to the camera. You can then store them in one of its C slots.")
 
         if (status == null) {
-            Text("Connect to the camera to switch and check presets.", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
+            Text("Connect to the camera to apply a preset.", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
         } else {
-            val slot = if (status.customMode == 0) "no C preset" else "C${status.customMode}"
+            val slot = if (status.customMode == 0) "no C slot" else "C${status.customMode}"
             Card(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Column {
-                    Text("CAMERA NOW", fontSize = 11.sp, color = Palette.dim, letterSpacing = 0.4.sp)
+                    Text((busy ?: "Camera now").uppercase(), fontSize = 11.sp, color = if (busy != null) Palette.accent else Palette.dim, letterSpacing = 0.4.sp)
                     Text("${status.modeLabel} · $slot", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Text(status.describeSettings(), fontSize = 13.sp, color = Palette.dim)
                 }
@@ -77,157 +78,200 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
 
         presets.forEach { preset ->
             PresetCard(
-                preset, status,
-                switchEnabled = status != null && busy == null && !status.isCapturing && !status.sleeping,
-                onSwitch = { vm.switchTo(preset) },
+                preset, canSend,
+                onApply = { vm.applyPreset(preset) },
                 onEdit = { onEdit(preset) },
+                menu = buildList {
+                    if (preset.slot != 0) add("Switch camera to C${preset.slot}" to { vm.switchToSlot(preset.slot) })
+                    add("Duplicate" to { onEdit(vm.newPreset(preset)) })
+                    add("Delete" to { vm.deletePreset(preset) })
+                },
             )
         }
-        Text(
-            "Checked automatically: mode, plus resolution, frame rate and stabilisation for video, or interval and duration for timelapse. " +
-                "The camera does not report ISO, shutter, EV or white balance. Switching only reaches presets ticked in the camera's Quick Switch list.",
-            color = Palette.dim2, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
-        )
+        Spacer(Modifier.height(4.dp))
+        PrimaryButton("Add preset") { onEdit(vm.newPreset()) }
+        Spacer(Modifier.height(10.dp))
         GhostButton("Reset to the original presets") { confirmReset = true }
     }
 
+    report?.let { r ->
+        ReportDialog(
+            r, status,
+            onSaveToSlot = { vm.dismissReport(); confirmSave = r.preset.slot },
+            onDismiss = { vm.dismissReport() },
+        )
+    }
+    confirmSave?.let { slot ->
+        AlertDialog(
+            onDismissRequest = { confirmSave = null },
+            title = { Text("Save to C$slot?") },
+            text = { Text("The camera's current settings are stored in C$slot, replacing what is there.") },
+            confirmButton = { TextButton(onClick = { confirmSave = null; vm.saveToSlot(slot) }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { confirmSave = null }) { Text("Cancel") } },
+        )
+    }
     if (confirmReset) AlertDialog(
         onDismissRequest = { confirmReset = false },
         title = { Text("Reset all presets?") },
-        text = { Text("Your edits in the app will be lost. The camera is not changed.") },
+        text = { Text("Your edits and added presets in the app will be lost. The camera is not changed.") },
         confirmButton = { TextButton(onClick = { confirmReset = false; vm.resetPresets() }) { Text("Reset") } },
         dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
     )
 }
 
 @Composable
-private fun PresetCard(preset: Preset, status: CameraStatus?, switchEnabled: Boolean, onSwitch: () -> Unit, onEdit: () -> Unit) {
+private fun ReportDialog(report: MainViewModel.ApplyReport, status: CameraStatus?, onSaveToSlot: () -> Unit, onDismiss: () -> Unit) {
+    val failed = report.results.filterNot { it.ok }
+    val differences = status?.let { report.preset.mismatches(it) }.orEmpty()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (failed.isEmpty()) "${report.preset.name} applied" else "${failed.size} of ${report.results.size} settings not applied") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                // Failures first: they are what the user has to act on.
+                (failed + report.results.filter { it.ok }).forEach { r ->
+                    Text(
+                        "${if (r.ok) "✓" else "✗"} ${r.name}: ${r.detail}",
+                        color = if (r.ok) Palette.text else Palette.warn, fontSize = 13.sp, lineHeight = 18.sp,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                differences.forEach { Text(it, color = Palette.warn, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
+                if (failed.isNotEmpty()) Text(
+                    "Set the ones marked ✗ on the camera itself.", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            if (report.preset.slot != 0) TextButton(onClick = onSaveToSlot) { Text("Save to C${report.preset.slot}") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun PresetCard(preset: Preset, canSend: Boolean, onApply: () -> Unit, onEdit: () -> Unit, menu: List<Pair<String, () -> Unit>>) {
     var open by remember { mutableStateOf(false) }
-    val active = status != null && preset.isActive(status)
-    val problems = if (status != null && active) preset.mismatches(status) else emptyList()
-    val border = when {
-        problems.isNotEmpty() -> Palette.warn
-        active -> Palette.ok
-        else -> Palette.line
-    }
-    Card(Modifier.fillMaxWidth().padding(bottom = 10.dp), borderColor = border, onClick = { open = !open }) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth().padding(bottom = 10.dp), onClick = { open = !open }) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconTile(AppIcons.mode(preset.mode), tint = if (active) Palette.ok else Palette.text)
+                IconTile(AppIcons.mode(preset.mode))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("${preset.slotLabel} · ${preset.name}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (preset.slot == 0) preset.name else "C${preset.slot} · ${preset.name}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text(preset.summary(), fontSize = 12.sp, color = Palette.dim)
                 }
-                if (active) Text(if (problems.isEmpty()) "ACTIVE" else "CHECK", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = border)
-            }
-            problems.forEach { Text(it, color = Palette.warn, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
-            if (open) {
-                Spacer(Modifier.height(10.dp))
-                preset.settings.forEach { s ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                        Text(s.label, color = Palette.dim, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Text(s.value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1.4f))
+                Box {
+                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More", tint = Palette.dim) }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        menu.forEach { (label, action) -> DropdownMenuItem(text = { Text(label) }, onClick = { menuOpen = false; action() }) }
                     }
                 }
             }
+            if (open) {
+                Spacer(Modifier.height(10.dp))
+                preset.rows().forEach { (label, value) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                        Text(label, color = Palette.dim, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1.2f))
+                    }
+                }
+                if (preset.notes.isNotBlank()) Text(preset.notes, color = Palette.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp))
+            }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GhostButton(if (active) "In use" else "Switch", Modifier.weight(1f), enabled = switchEnabled && !active, onClick = onSwitch)
+                GhostButton("Apply", Modifier.weight(1f), enabled = canSend, onClick = onApply)
                 GhostButton("Edit", Modifier.weight(1f), onClick = onEdit)
             }
         }
     }
 }
 
-private fun Preset.summary(): String = listOfNotNull(
-    mode.label,
-    resolution?.let { StatusLabels.resolutions[it] },
-    fps?.let { StatusLabels.frameRates[it] },
-    eis?.let { StatusLabels.stabilisation[it] },
-    intervalSeconds?.let { "every ${it}s" },
-    durationMinutes?.let { "$it min" },
-).joinToString(" · ")
+private fun Preset.summary(): String = (listOf(mode.label) + rows().take(3).map { it.second }).joinToString(" · ")
 
 @Composable
 fun PresetEditorScreen(initial: Preset, onSave: (Preset) -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     var draft by remember { mutableStateOf(initial) }
-    var interval by remember { mutableStateOf(initial.intervalSeconds?.toString().orEmpty()) }
-    var duration by remember { mutableStateOf(initial.durationMinutes?.toString().orEmpty()) }
-
+    val video = draft.mode == CameraMode.VIDEO
+    val timelapse = draft.mode == CameraMode.TIMELAPSE
+    val shutterOk = !draft.manual || draft.shutter.isNullOrBlank() || Shutter.parse(draft.shutter.orEmpty()) != null
     val save = {
-        val video = draft.mode == CameraMode.VIDEO
-        val timelapse = draft.mode == CameraMode.TIMELAPSE
-        onSave(
-            draft.copy(
-                name = draft.name.trim().ifEmpty { "Untitled" },
-                resolution = draft.resolution.takeIf { video },
-                fps = draft.fps.takeIf { video },
-                eis = draft.eis.takeIf { video },
-                intervalSeconds = interval.toIntOrNull().takeIf { timelapse },
-                durationMinutes = duration.toIntOrNull().takeIf { timelapse },
-                settings = draft.settings.filter { it.label.isNotBlank() },
-            ),
-        )
+        onSave(draft.copy(name = draft.name.trim().ifEmpty { "Untitled" }, shutter = draft.shutter?.trim()?.ifEmpty { null }, notes = draft.notes.trim()))
     }
 
     Column(Modifier.fillMaxSize().background(Palette.bg).verticalScroll(rememberScrollState()).padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = save) { Text("Save", fontWeight = FontWeight.SemiBold) }
+            TextButton(onClick = save, enabled = shutterOk) { Text("Save", fontWeight = FontWeight.SemiBold) }
         }
-        Title("Edit ${initial.slotLabel}")
-        Subtitle("This changes the app's record only. Set the same values on the camera.")
+        Title("Edit preset")
         OutlinedTextField(
             draft.name, { draft = draft.copy(name = it) }, singleLine = true, label = { Text("Name") },
             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
         )
+        Choice("Camera slot", if (draft.slot == 0) "None" else "C${draft.slot}", (0..5).map { n -> (if (n == 0) "None" else "C$n") to { draft = draft.copy(slot = n) } })
 
-        SectionLabel("Checked against the camera")
-        // The Photo card is defined by its mode, so only the C slots can change it.
-        if (initial.slot != 0) {
-            Choice("Mode", draft.mode.label, CameraMode.selectable.map { it.label to { draft = draft.copy(mode = it) } })
+        SectionLabel("Shooting")
+        Choice("Mode", draft.mode.label, listOf(CameraMode.VIDEO, CameraMode.TIMELAPSE, CameraMode.PHOTO).map { it.label to { draft = draft.copy(mode = it) } })
+        if (video || timelapse) {
+            CodeChoice("Resolution", draft.resolution, SettingLabels.resolutions) { draft = draft.copy(resolution = it) }
+            CodeChoice("Frame rate", draft.fps, SettingLabels.frameRates) { draft = draft.copy(fps = it) }
         }
-        when (draft.mode) {
-            CameraMode.VIDEO -> {
-                CodeChoice("Resolution", draft.resolution, StatusLabels.resolutions) { draft = draft.copy(resolution = it) }
-                CodeChoice("Frame rate", draft.fps, StatusLabels.frameRates) { draft = draft.copy(fps = it) }
-                CodeChoice("Stabilisation", draft.eis, StatusLabels.stabilisation) { draft = draft.copy(eis = it) }
-            }
-            CameraMode.TIMELAPSE -> {
-                Digits("Interval (seconds)", interval) { interval = it }
-                Digits("Duration (minutes, blank = not checked)", duration) { duration = it }
-            }
-            else -> Text("Only the mode is checked for ${draft.mode.label}.", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+        if (video) CodeChoice("Stabilisation", draft.eis, SettingLabels.stabilisation) { draft = draft.copy(eis = it) }
+        CodeChoice("FOV", draft.fov, SettingLabels.fov) { draft = draft.copy(fov = it) }
+        if (timelapse) {
+            CodeChoice("Interval", draft.intervalTenths, SettingLabels.intervals) { draft = draft.copy(intervalTenths = it) }
+            CodeChoice("Duration", draft.durationSeconds, SettingLabels.durations) { draft = draft.copy(durationSeconds = it) }
+        }
+        if (draft.mode == CameraMode.PHOTO) {
+            Choice(
+                "Format", draft.raw?.let { if (it) "JPEG+RAW" else "JPEG" } ?: LEAVE,
+                listOf(LEAVE to { draft = draft.copy(raw = null) }, "JPEG" to { draft = draft.copy(raw = false) }, "JPEG+RAW" to { draft = draft.copy(raw = true) }),
+            )
         }
 
-        SectionLabel("Other settings")
-        draft.settings.forEachIndexed { i, setting ->
-            fun update(changed: PresetSetting) {
-                draft = draft.copy(settings = draft.settings.toMutableList().also { it[i] = changed })
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
-                OutlinedTextField(setting.label, { update(setting.copy(label = it)) }, singleLine = true, label = { Text("Setting") }, modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                OutlinedTextField(setting.value, { update(setting.copy(value = it)) }, singleLine = true, label = { Text("Value") }, modifier = Modifier.weight(1.2f))
-                IconButton(onClick = { draft = draft.copy(settings = draft.settings.filterIndexed { n, _ -> n != i }) }) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Remove ${setting.label}", tint = Palette.dim)
-                }
-            }
+        SectionLabel("Exposure")
+        Choice("Exposure", if (draft.manual) "Manual" else "Auto", listOf("Auto" to { draft = draft.copy(manual = false) }, "Manual" to { draft = draft.copy(manual = true) }))
+        if (draft.manual) {
+            OutlinedTextField(
+                draft.shutter.orEmpty(), { draft = draft.copy(shutter = it) }, singleLine = true, isError = !shutterOk,
+                label = { Text("Shutter, for example 1/240 or 20s") }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            )
+            CodeChoice("ISO", draft.iso, SettingLabels.iso) { draft = draft.copy(iso = it) }
+        } else {
+            CodeChoice("EV", draft.evThirds, SettingLabels.ev) { draft = draft.copy(evThirds = it) }
+            CodeChoice("Max ISO", draft.isoMax, SettingLabels.isoMax) { draft = draft.copy(isoMax = it) }
+            if (video) CodeChoice("Slowest shutter", draft.shutterLimit, SettingLabels.shutterLimits) { draft = draft.copy(shutterLimit = it) }
         }
-        GhostButton("Add setting") { draft = draft.copy(settings = draft.settings + PresetSetting("", "")) }
-        Spacer(Modifier.height(12.dp))
-        PrimaryButton("Save preset", onClick = save)
+
+        SectionLabel("Image")
+        CodeChoice("White balance", draft.kelvin, kelvins) { draft = draft.copy(kelvin = it) }
+        if (video) {
+            CodeChoice("Sharpness", draft.sharpness, SettingLabels.adjust) { draft = draft.copy(sharpness = it) }
+            CodeChoice("Noise reduction", draft.noiseReduction, SettingLabels.adjust.filterKeys { it < 2 }) { draft = draft.copy(noiseReduction = it) }
+        }
+        OutlinedTextField(
+            draft.notes, { draft = draft.copy(notes = it) }, label = { Text("Notes") }, minLines = 2,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+        PrimaryButton("Save preset", enabled = shutterOk, onClick = save)
     }
 }
 
+private const val LEAVE = "Leave as is"
+
+private val kelvins: Map<Int, String> = mapOf(0 to "Auto") +
+    (listOf(2500, 3000, 3200, 3500, 3800, 4000, 4200, 4500, 4800, 5000, 5200, 5500, 5800, 6000, 6500, 7000, 7500, 8000, 9000, 10000).associateWith { "${it}K" })
+
 @Composable
 private fun CodeChoice(label: String, value: Int?, names: Map<Int, String>, onPick: (Int?) -> Unit) {
-    val options = listOf<Pair<String, () -> Unit>>("Not checked" to { onPick(null) }) +
+    val options = listOf<Pair<String, () -> Unit>>(LEAVE to { onPick(null) }) +
         names.map { (code, name) -> name to { onPick(code) } }
-    Choice(label, value?.let { names[it] ?: "Code $it" } ?: "Not checked", options)
+    Choice(label, value?.let { names[it] ?: "$it" } ?: LEAVE, options)
 }
 
 @Composable
@@ -244,14 +288,4 @@ private fun Choice(label: String, current: String, options: List<Pair<String, ()
             options.forEach { (name, pick) -> DropdownMenuItem(text = { Text(name) }, onClick = { open = false; pick() }) }
         }
     }
-}
-
-@Composable
-private fun Digits(label: String, value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value, onValueChange = { v -> onChange(v.filter { it.isDigit() }.take(4)) },
-        label = { Text(label) }, singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-    )
 }

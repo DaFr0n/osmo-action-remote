@@ -133,8 +133,11 @@ class CameraSession(
 
     fun next(): Int = seq.incrementAndGet() and 0xFFFF
 
-    private suspend fun write(frame: RsdkFrame) {
-        writeLock.withLock { transport.write(frame.encode()) }
+    private suspend fun write(frame: RsdkFrame) = writeRaw(frame.encode())
+
+    /** Whole frames only: everything on this link shares one lock so chunks never interleave. */
+    suspend fun writeRaw(bytes: ByteArray) {
+        writeLock.withLock { transport.write(bytes) }
     }
 
     private fun onFrame(frame: RsdkFrame) {

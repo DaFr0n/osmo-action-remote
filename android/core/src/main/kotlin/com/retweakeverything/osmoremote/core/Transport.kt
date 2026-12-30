@@ -52,6 +52,9 @@ interface CameraTransport {
     /** Writes bytes, chunking to the link's payload size as needed. */
     suspend fun write(bytes: ByteArray)
 
+    /** Extra write some cameras need before they answer DJI's app protocol. No-op where unsupported. */
+    suspend fun armAppProtocol() {}
+
     suspend fun disconnect()
 }
 

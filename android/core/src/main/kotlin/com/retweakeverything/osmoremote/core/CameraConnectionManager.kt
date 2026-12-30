@@ -1,9 +1,13 @@
 package com.retweakeverything.osmoremote.core
 
+import com.retweakeverything.osmoremote.core.preset.Preset
+import com.retweakeverything.osmoremote.core.preset.PresetApplier
+import com.retweakeverything.osmoremote.core.preset.SettingResult
 import com.retweakeverything.osmoremote.protocol.CameraMode
 import com.retweakeverything.osmoremote.protocol.CameraStatus
 import com.retweakeverything.osmoremote.protocol.CaptureState
 import com.retweakeverything.osmoremote.protocol.Commands
+import com.retweakeverything.osmoremote.protocol.DumlCommands
 import com.retweakeverything.osmoremote.protocol.KeyCode
 import com.retweakeverything.osmoremote.protocol.RsdkFrame
 import kotlinx.coroutines.CancellationException
@@ -52,6 +56,8 @@ class CameraConnectionManager(
     private val wakeConfirmMs: Long = 10_000,
     /** How long to keep retrying a command the camera refuses because it is busy. */
     private val busyRetryMs: Long = 6_000,
+    /** 32 characters, kept per install: the camera remembers it as the approved app. */
+    private val appIdentity: () -> String = { "00000000000000000000000000000000" },
 ) : CameraActions {
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     val state: StateFlow<ConnectionState> = _state
@@ -66,6 +72,7 @@ class CameraConnectionManager(
 
     private var job: Job? = null
     private var session: CameraSession? = null
+    private var duml: DumlSession? = null
     private var sessionScope: CoroutineScope? = null
     private var transport: CameraTransport? = null
 
@@ -153,6 +160,7 @@ class CameraConnectionManager(
     private suspend fun teardown() {
         session?.close()
         session = null
+        duml = null
         sessionScope?.cancel()
         sessionScope = null
         transport?.let { runCatching { it.disconnect() } }
@@ -247,6 +255,11 @@ class CameraConnectionManager(
         if (start.isCapturing) throw CommandException("stop recording before switching preset")
         if (start.captureState == CaptureState.PLAYBACK) throw CommandException("leave playback on the camera first")
         if (start.customMode == slot) return
+        // Only when settings access is already approved: this must not raise a prompt by itself.
+        duml?.let { d ->
+            val loaded = runCatching { d.ensurePaired(null); loadSlot(d, slot) }.getOrElse { if (it is CancellationException) throw it else false }
+            if (loaded) return
+        }
 
         val seen = mutableSetOf(start.customMode to start.modeCode)
         // Some firmware uses the first press only to open the Quick Switch menu,
@@ -279,6 +292,60 @@ class CameraConnectionManager(
         throw CommandException("could not reach C$slot with Quick Switch")
     }
 
+    /** The app-protocol session on the current link, created and paired on first use. */
+    private suspend fun appSession(onApprovalNeeded: (() -> Unit)?): DumlSession {
+        val s = requireSession()
+        val d = duml ?: DumlSession(transport!!, s::writeRaw, sessionScope!!, appIdentity(), logger).also { duml = it }
+        d.ensurePaired(onApprovalNeeded)
+        return d
+    }
+
+    private fun requireIdle() {
+        requireAwake()
+        if (status.value?.isCapturing == true) throw CommandException("stop recording first")
+        if (status.value?.captureState == CaptureState.PLAYBACK) throw CommandException("leave playback on the camera first")
+    }
+
+    /** Sends every setting in [preset] and reports what the camera said to each. */
+    suspend fun applyPreset(preset: Preset, onApprovalNeeded: () -> Unit): List<SettingResult> {
+        requireIdle()
+        val d = appSession(onApprovalNeeded)
+        return PresetApplier({ d.request(it) }, ::setMode, status).apply(preset)
+    }
+
+    /**
+     * Stores the camera's current settings in C[slot]. Returns true when the
+     * camera then reports that slot as active, false when it only accepted the
+     * command.
+     */
+    suspend fun saveCustomMode(slot: Int, onApprovalNeeded: () -> Unit): Boolean {
+        require(slot in 1..5) { "slot must be 1-5" }
+        requireIdle()
+        val d = appSession(onApprovalNeeded)
+        val reply = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_SAVE), attempts = 1, timeoutMs = 4_000)
+            ?: throw CommandException("the camera did not answer; check C$slot on the camera")
+        val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
+        if (code != 0) throw CommandException("C$slot was not saved: ${DumlCommands.refusal(code)}")
+        return loadSlot(d, slot)
+    }
+
+    private suspend fun loadSlot(d: DumlSession, slot: Int): Boolean {
+        val reply = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_LOAD), attempts = 1)
+        if (reply?.firstOrNull()?.toInt() != 0) return false
+        return withTimeoutOrNull(QS_SETTLE_MS) { status.first { it?.customMode == slot } } != null
+    }
+
+    /** Sets the camera's date, time and time zone. */
+    suspend fun setClock(epochSeconds: () -> Long, utcOffsetMinutes: Int, zoneId: String, onApprovalNeeded: () -> Unit) {
+        requireIdle()
+        val d = appSession(onApprovalNeeded)
+        // Read the time only now: approving on the camera may have taken a minute.
+        val reply = d.request(DumlCommands.setClock(epochSeconds(), utcOffsetMinutes, zoneId))
+            ?: throw CommandException("the camera did not answer the clock command")
+        val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
+        if (code != 0) throw CommandException("clock not set: ${DumlCommands.refusal(code)}")
+    }
+
     override suspend fun sleep() {
         val s = requireSession()
         s.sendOptional(Commands.powerMode(s.next(), sleep = true), timeoutMs = 2_000)
@@ -287,6 +354,16 @@ class CameraConnectionManager(
     override suspend fun wake() {
         val device = _state.value.device ?: throw CameraUnavailableException()
         if (_state.value is ConnectionState.Ready && status.value?.sleeping == false) return
+        // DJI's app wakes some cameras over the open link, which a phone can do. Try that first.
+        if (_state.value is ConnectionState.Ready) {
+            runCatching {
+                val s = requireSession()
+                val d = duml ?: DumlSession(transport!!, s::writeRaw, sessionScope!!, appIdentity(), logger).also { duml = it }
+                d.request(DumlCommands.openSession(), attempts = 1, timeoutMs = 700)
+                d.request(DumlCommands.wake(), timeoutMs = 700)
+            }.onFailure { if (it is CancellationException) throw it }
+            if (withTimeoutOrNull(1_500) { status.first { it?.sleeping == false } } != null) return
+        }
         route().waker.wake(device)
         // The camera answers on the same link (or after a reconnect) with an awake status push.
         withTimeoutOrNull(wakeConfirmMs) { status.first { it != null && !it.sleeping } }
@@ -306,6 +383,8 @@ class CameraConnectionManager(
         const val MAX_COUNTDOWN_MS = 15_000L
         /** The longest exposure is 30 s; allow time to save it. */
         const val PHOTO_FINISH_MS = 45_000L
+        const val SLOT_SAVE = 0
+        const val SLOT_LOAD = 3
         const val MAX_QS_STEPS = 16
         const val MAX_QS_BURST = 3
         const val QS_BURST_GAP_MS = 250L

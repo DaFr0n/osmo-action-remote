@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
 class PrefsPairingStore(context: Context) : PairingStore {
     private val prefs = context.getSharedPreferences("pairing", Context.MODE_PRIVATE)
@@ -59,6 +60,11 @@ class Settings(context: Context) {
         get() = prefs.getString("route", "phone") ?: "phone"
         set(v) = prefs.edit().putString("route", v).apply()
 
+    /** Identifies this install to the camera, which remembers it once approved. */
+    val appIdentity: String
+        get() = prefs.getString("app_identity", null)
+            ?: UUID.randomUUID().toString().take(32).also { prefs.edit().putString("app_identity", it).apply() }
+
     var keepAliveInBackground: Boolean
         get() = prefs.getBoolean("keep_alive", true)
         set(v) = prefs.edit().putBoolean("keep_alive", v).apply()
@@ -91,18 +97,24 @@ class WorkflowRepository(context: Context, private val io: CoroutineDispatcher) 
     }
 }
 
-/** The preset cards, one per slot, persisted as one JSON file. Defaults apply until the first edit. */
+/** The user's presets, persisted as one JSON file. Defaults apply until the first edit. */
 class PresetRepository(context: Context, private val io: CoroutineDispatcher) {
-    private val file = File(context.filesDir, "presets.json")
+    private val file = File(context.filesDir, "camera_presets.json")
     private val _presets = MutableStateFlow(DefaultPresets.all)
     val presets: StateFlow<List<Preset>> = _presets
 
     suspend fun load() = withContext(io) {
         if (!file.exists()) return@withContext
-        runCatching { PresetJson.decodeAll(file.readText()) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { _presets.value = it }
+        runCatching { PresetJson.decodeAll(file.readText()) }.onSuccess { _presets.value = it }
     }
 
-    suspend fun save(preset: Preset) = write(_presets.value.map { if (it.slot == preset.slot) preset else it })
+    /** Replaces the preset with the same id, or adds it at the end. */
+    suspend fun save(preset: Preset) {
+        val list = _presets.value
+        write(if (list.any { it.id == preset.id }) list.map { if (it.id == preset.id) preset else it } else list + preset)
+    }
+
+    suspend fun delete(id: String) = write(_presets.value.filterNot { it.id == id })
 
     suspend fun reset() = write(DefaultPresets.all)
 

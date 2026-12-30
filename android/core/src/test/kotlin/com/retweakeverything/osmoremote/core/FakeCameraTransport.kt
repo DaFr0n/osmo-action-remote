@@ -2,6 +2,8 @@ package com.retweakeverything.osmoremote.core
 
 import com.retweakeverything.osmoremote.protocol.CmdType
 import com.retweakeverything.osmoremote.protocol.Command
+import com.retweakeverything.osmoremote.protocol.DumlAssembler
+import com.retweakeverything.osmoremote.protocol.DumlFrame
 import com.retweakeverything.osmoremote.protocol.FrameAssembler
 import com.retweakeverything.osmoremote.protocol.RsdkFrame
 import com.retweakeverything.osmoremote.protocol.hexToBytes
@@ -65,6 +67,7 @@ class FakeCameraTransport(
     override suspend fun write(bytes: ByteArray) {
         check(_link.value == LinkState.Connected) { "write while not connected" }
         fromApp.feed(bytes).forEach { handle(it) }
+        if (appProtocol) dumlFromApp.feed(bytes).forEach { handleDuml(it) }
     }
 
     override suspend fun disconnect() {
@@ -78,6 +81,60 @@ class FakeCameraTransport(
         jobs.forEach { it.cancel() }
         jobs.clear()
         _link.value = LinkState.Disconnected
+    }
+
+    /** DJI app protocol (DUML). [params] holds the 02/8E parameters this camera knows. */
+    var appProtocol = false
+    var needsArming = false
+    var needsApproval = false
+    val params = mutableMapOf(0x00 to 0, 0x08 to 0, 0x09 to 2, 0x0F to 7, 0x34 to 0)
+    val refusedCommands = mutableSetOf<Int>()
+    val dumlReceived = mutableListOf<DumlFrame>()
+    val savedSlots = mutableSetOf<Int>()
+    private val dumlFromApp = DumlAssembler()
+    private var resolution = 16
+    private var fps = 3
+    private var interval = 0
+    private var duration = 0
+
+    override suspend fun armAppProtocol() { needsArming = false }
+
+    private fun handleDuml(f: DumlFrame) {
+        if (needsArming || sleeping) return
+        dumlReceived += f
+        if (f.isResponse) return
+        fun answer(vararg v: Int) = emitChunked(f.reply(ByteArray(v.size) { v[it].toByte() }).encode())
+        val b = f.payload.map { it.toInt() and 0xFF }
+        when {
+            f.cmdSet == 0x07 && f.cmdId == 0x45 -> {
+                answer(0, if (needsApproval) 2 else 1)
+                if (needsApproval) jobs += scope.launch {
+                    delay(1_000)
+                    emitChunked(DumlFrame(0x07, 0x02, 9, DumlFrame.FLAG_REQUEST, 0x07, 0x46, byteArrayOf(1)).encode())
+                }
+            }
+            f.cmdSet != 0x02 -> answer(0)
+            f.cmdId in refusedCommands -> answer(0xE0)
+            f.cmdId == 0x8E -> {
+                val pid = b[2] or (b[3] shl 8)
+                val known = params[pid]
+                when {
+                    b[0] == 1 && pid == 0x2F -> {
+                        if (b[6] == 0) savedSlots += b[5]
+                        if (b[6] == 3) { if (b[5] !in savedSlots) return answer(0xDF); customMode = b[5] }
+                        answer(0); notify(statusFrame())
+                    }
+                    known == null -> answer(0xE3)
+                    b[0] == 0 -> answer(0, 0, 1, b[2], b[3], 1, known)
+                    else -> { params[pid] = b[5]; answer(0); notify(statusFrame()) }
+                }
+            }
+            else -> {
+                if (f.cmdId == 0x18) { resolution = b[0]; fps = b[1] }
+                if (f.cmdId == 0x6C) { interval = b[3] or (b[4] shl 8); duration = b[5] or (b[6] shl 8) }
+                answer(0); notify(statusFrame())
+            }
+        }
     }
 
     private fun handle(f: RsdkFrame) {
@@ -165,6 +222,9 @@ class FakeCameraTransport(
         val p = ByteArray(38)
         p[0] = modeCode.toByte()
         p[1] = (if (capturing) 0x03 else 0x01).toByte()
+        p[2] = resolution.toByte(); p[3] = fps.toByte(); p[4] = (params[0x08] ?: 0).toByte()
+        p[11] = interval.toByte(); p[12] = (interval shr 8).toByte()
+        p[13] = duration.toByte(); p[14] = (duration shr 8).toByte()
         p[27] = customMode.toByte()
         p[28] = (if (sleeping) 3 else 0).toByte()
         p[37] = 63

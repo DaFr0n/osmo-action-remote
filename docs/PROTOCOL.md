@@ -102,6 +102,39 @@ it as "busy", waits for the photo to finish and retries for a few seconds.
 DJI's [`protocol_data_segment.md`](https://github.com/dji-sdk/Osmo-GPS-Controller-Demo/blob/main/docs/protocol_data_segment.md)
 has the full field list, including `0x1D/0x06` (mode name and parameters as text).
 
+## App protocol (DUML): settings, custom modes and clock
+
+R SDK cannot change exposure settings, write custom modes or set the clock. The
+DUML session DJI Mimo uses can. It runs on the same link and pairs separately
+(`07/45`, token `osmo`, approved once on the camera).
+
+**Not yet confirmed on an Action 4 over Bluetooth**, except stabilisation, whose
+command Osmosis had accepted there. The rest was captured on other Osmo cameras,
+mainly an Action 6. The app therefore reads a parameter before writing it, reads
+it again afterwards, and skips parameters the camera does not report.
+
+| Setting | Command | Payload |
+| --- | --- | --- |
+| Parameter read / write | `02/8E` | `00 01 pid:2` / `01 01 pid:2 len value` |
+| Stabilisation, FOV | pid `0008`, `0009` | same codes as status; `00` Ultra Wide, `01` Wide, `02` Standard |
+| Max ISO | pid `000F` | `04` = 800, each step doubles |
+| Slowest auto shutter | pid `0034` | `01`-`05` = 1/100 to 1/1600 |
+| Custom mode | pid `002F` | slot, then `00` save current settings or `03` load |
+| Format | `02/18` | resolution, fps, `00 00 00` |
+| Exposure mode | `02/1E` | `01 00` auto, `04 00` manual |
+| Shutter | `02/28` | `01`, whole:2 (bit 15 = reciprocal), decimals, `00 00 40` |
+| ISO | `02/2A` | `00` auto, `03` = 100, each step doubles |
+| EV | `02/2E` | 16 + thirds of a stop |
+| White balance | `02/2C` | `06`, kelvin/100:2, `00 00`; all zero for auto |
+| Sharpness, noise reduction | `02/38`, `02/44` | signed byte |
+| Timelapse | `02/6C` | `04 00 00`, interval in 0.1 s:2, duration in s:4, seven zeros |
+| Clock | `00/6A` to receiver `28` | `01 00`, unix seconds:8, UTC offset minutes:2, zone name |
+
+Replies start with `00` for success; `D9` wrong state, `DF`/`E3` bad value, `E0`
+not supported. Sources:
+[Osmosis](https://github.com/KonradIT/osmosis) and
+[OpenPocketCine](https://github.com/erik-sutton95/OpenPocketCine).
+
 ## Sleep and wake
 
 **Sleep works on every route.** After `0x00/0x1A` with `03` the camera sleeps

@@ -73,6 +73,7 @@ class AppContainer(app: Application) {
         pairingStore = pairingStore,
         scope = scope,
         logger = logger,
+        appIdentity = { settings.appIdentity },
     ).also { it.autoReconnect = settings.autoReconnect }
     /** Workflows run off the main thread so a long or tight loop can never freeze the UI. */
     private val workflowScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

@@ -1,0 +1,96 @@
+package com.retweakeverything.osmoremote.core.preset
+
+import com.retweakeverything.osmoremote.core.CameraConnectionManager
+import com.retweakeverything.osmoremote.core.CameraDevice
+import com.retweakeverything.osmoremote.core.CommandException
+import com.retweakeverything.osmoremote.core.FakeCameraTransport
+import com.retweakeverything.osmoremote.core.FakeRoute
+import com.retweakeverything.osmoremote.core.InMemoryPairingStore
+import com.retweakeverything.osmoremote.protocol.toHex
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class ApplyPresetTest {
+    private suspend fun TestScope.connect(fake: FakeCameraTransport): CameraConnectionManager {
+        val mgr = CameraConnectionManager({ FakeRoute({ fake }) }, InMemoryPairingStore(), backgroundScope)
+        mgr.connect(CameraDevice("AA:BB:CC:DD:EE:FF", "OsmoAction4"))
+        withTimeout(5_000) { mgr.ready.first { it } }
+        withTimeout(2_000) { mgr.status.first { it != null } }
+        return mgr
+    }
+
+    private fun preset(id: String) = DefaultPresets.all.first { it.id == id }
+    private fun FakeCameraTransport.sent(cmd: Int) = dumlReceived.last { it.cmdSet == 0x02 && it.cmdId == cmd }.payload.toHex()
+
+    @Test fun everyDefaultPresetIsSent() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        for (p in DefaultPresets.all) {
+            val failed = mgr.applyPreset(p) {}.filterNot { it.ok }
+            assertEquals("${p.name}: $failed", 0, failed.size)
+            assertEquals(emptyList<String>(), p.mismatches(mgr.status.value!!))
+        }
+        mgr.disconnect()
+    }
+
+    @Test fun valuesAreEncodedAsCaptured() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        mgr.applyPreset(preset("astro")) {}
+        assertEquals("01140000000040", fake.sent(0x28))
+        assertEquals("08", fake.sent(0x2A))
+        assertEquals("0628000000", fake.sent(0x2C))
+        assertEquals("040000fa000000000000000000000000", fake.sent(0x6C))
+        mgr.applyPreset(preset("sunset")) {}
+        assertEquals("0400001e00100e000000000000000000", fake.sent(0x6C))
+        assertEquals("0e", fake.sent(0x2E))
+        assertEquals(4, fake.params[0x0F])
+        mgr.disconnect()
+    }
+
+    @Test fun refusalsAreReportedAndUnknownParametersAreNotWritten() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; params.remove(0x34); refusedCommands += 0x38 }
+        val mgr = connect(fake)
+        val failed = mgr.applyPreset(preset("scramble")) {}.filterNot { it.ok }.map { it.name }
+        assertEquals(listOf("Slowest shutter", "Sharpness"), failed)
+        assertTrue(fake.dumlReceived.none { it.cmdId == 0x8E && it.payload[0].toInt() == 1 && it.payload[2].toInt() == 0x34 })
+        mgr.disconnect()
+    }
+
+    @Test fun approvalAndArmingAreHandled() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; needsApproval = true; needsArming = true }
+        val mgr = connect(fake)
+        var asked = 0
+        mgr.setClock({ 1_785_080_526L }, 120, "Europe/Madrid") { asked++ }
+        assertEquals(1, asked)
+        assertTrue(fake.dumlReceived.any { it.cmdSet == 0x00 && it.cmdId == 0x6A && it.receiver == 0x28 })
+        mgr.disconnect()
+    }
+
+    @Test fun savingASlotIsConfirmedByTheCamera() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        mgr.applyPreset(preset("scramble")) {}
+        assertTrue(mgr.saveCustomMode(2) {})
+        assertEquals(setOf(2), fake.savedSlots)
+        assertEquals(2, mgr.status.value!!.customMode)
+        mgr.disconnect()
+    }
+
+    @Test fun aSilentCameraGivesAClearError() = runTest {
+        val mgr = connect(FakeCameraTransport(backgroundScope))
+        try {
+            mgr.applyPreset(preset("everyday")) {}
+            fail("expected CommandException")
+        } catch (e: CommandException) {
+            assertTrue(e.message!!.contains("does not answer"))
+        }
+        mgr.disconnect()
+    }
+}
