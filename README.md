@@ -126,13 +126,15 @@ commands ([screenshot](docs/screenshots/playback.jpg)).
 
 ## Install
 
-This fork has no releases yet. Test builds come from GitHub Actions:
+1. Download `osmo-action-remote-<version>.apk` from the
+   [latest release](https://github.com/DaFr0n/osmo-action-remote/releases/latest) on your phone.
+2. Open it. If Android asks, allow your browser or file manager to install
+   unknown apps.
 
-1. Sign in to GitHub and open the newest green run of
-   [CI on `main`](../../actions/workflows/ci.yml?query=branch%3Amain).
-2. Download **osmo-presets-apk** under Artifacts and unzip it.
-3. Open the `.apk` on your phone. If Android asks, allow your browser or file
-   manager to install unknown apps.
+If the original project's app is installed, uninstall it first: it is signed with a
+different key. Test builds of every change are under
+[Actions](https://github.com/DaFr0n/osmo-action-remote/actions/workflows/ci.yml?query=branch%3Amain)
+(GitHub sign-in needed); they install as a separate app.
 
 Requires Android 12 or newer with Bluetooth LE. The app asks for Bluetooth
 (nearby devices) and notification permissions, and never uses location. The

@@ -30,15 +30,10 @@ older boards. A charge-only cable will not work.
 ### Get the firmware
 
 The app needs **osmo-bridge 6** or later for the battery mode. The original
-project's releases do not have it, so take the image from this repository:
-
-1. Sign in to GitHub and open the newest green run of
-   [CI on `main`](https://github.com/DaFr0n/osmo-action-remote/actions/workflows/ci.yml?query=branch%3Amain).
-2. Download **osmo-bridge-firmware** under Artifacts and unzip it.
-3. Use the `.bin` for your chip, for example `osmo-bridge-esp32c3.bin`.
-
-GitHub deletes these after a while. Then run the workflow again, or build it
-yourself (below).
+project's releases do not have it, so download the `.bin` for your chip, for example
+`osmo-bridge-esp32c3.bin`, from
+[this repository's latest release](https://github.com/DaFr0n/osmo-action-remote/releases/latest).
+`SHA256SUMS` is next to it.
 
 Each `.bin` is a complete image (bootloader, partition table and app): write it at
 address **`0x0`** with any ESP flasher.
