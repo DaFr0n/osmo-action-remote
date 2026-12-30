@@ -65,6 +65,14 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     private val _autoClock = MutableStateFlow(c.settings.autoClock)
     val autoClock: StateFlow<Boolean> = _autoClock
 
+    private val _sayNames = MutableStateFlow(c.settings.sayPresetNames)
+    val sayNames: StateFlow<Boolean> = _sayNames
+    fun setSayNames(on: Boolean) {
+        c.settings.sayPresetNames = on
+        _sayNames.value = on
+        if (on) c.announcer.say("Preset names on")
+    }
+
     private var scanJob: Job? = null
     private var clockTriedAt: Long? = null
 

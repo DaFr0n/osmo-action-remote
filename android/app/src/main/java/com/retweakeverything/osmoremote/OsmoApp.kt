@@ -81,6 +81,7 @@ class AppContainer(app: Application) {
     val runner = WorkflowRunner(connection, workflowScope, logger = logger)
     val workflows = WorkflowRepository(app, Dispatchers.IO)
     val presets = PresetRepository(app, Dispatchers.IO)
+    val announcer = PresetAnnouncer(app, scope, connection.status, presets.presets, { settings.sayPresetNames }, logger)
     val service = CameraServiceController(app, connection, runner, settings, scope)
 }
 
@@ -95,5 +96,6 @@ class OsmoApp : Application() {
         container.scope.launch { container.workflows.load() }
         container.scope.launch { container.presets.load() }
         container.service.start()
+        container.announcer.start()
     }
 }

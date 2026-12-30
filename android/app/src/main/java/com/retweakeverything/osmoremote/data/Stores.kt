@@ -69,6 +69,10 @@ class Settings(context: Context) {
         set(v) = prefs.edit().putInt("clock_offset", v).apply()
 
     /** Set the camera's clock from the phone on connecting. */
+    var sayPresetNames: Boolean
+        get() = prefs.getBoolean("say_preset_names", true)
+        set(v) = prefs.edit().putBoolean("say_preset_names", v).apply()
+
     var autoClock: Boolean
         get() = prefs.getBoolean("auto_clock", true)
         set(v) = prefs.edit().putBoolean("auto_clock", v).apply()

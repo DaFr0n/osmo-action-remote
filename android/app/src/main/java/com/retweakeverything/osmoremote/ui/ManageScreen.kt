@@ -87,6 +87,15 @@ fun ManageScreen(vm: MainViewModel, onShowLog: () -> Unit, onClose: () -> Unit) 
         GhostButton("Choose date and time", enabled = canSetClock) { pickDateTime(context) { vm.setCameraClock(it) } }
         Spacer(Modifier.height(8.dp))
 
+        SectionLabel("Quick Switch")
+        val sayNames by vm.sayNames.collectAsStateWithLifecycle()
+        ToggleRow(
+            "Say preset names",
+            "This phone says the preset's name when the camera changes slot. The camera's own voice can only say C1 to C5; turn off its voice prompts to hear just the names.",
+            sayNames,
+        ) { vm.setSayNames(it) }
+        Spacer(Modifier.height(8.dp))
+
         SectionLabel("Power")
         Text(
             "Wake uses DJI's wake broadcast, which the camera only accepts from a fixed (public) Bluetooth address. " +
