@@ -25,8 +25,8 @@ can also wake the camera from sleep, which a phone cannot do by itself
   Hyperlapse, SuperNight).
 - **Presets** (experimental): build a preset in the app, send it to the camera
   and store it in C1-C5. Every setting is reported as accepted or refused.
-- **Camera clock** (experimental): set the date, time and time zone from the
-  phone, or pick them.
+- **Camera clock** (experimental): copy the phone's date, time and time zone
+  automatically on connecting, or pick them.
 - **Sleep and wake**: put the camera to sleep and wake it again, from the
   Remote, the camera page, or a workflow. Waking needs the ESP32 relay.
 - **Two routes, same app**: the phone's own Bluetooth, or an ESP32 plugged in

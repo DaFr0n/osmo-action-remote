@@ -48,6 +48,7 @@ fun ManageScreen(vm: MainViewModel, onShowLog: () -> Unit, onClose: () -> Unit) 
     val state by vm.connection.collectAsStateWithLifecycle()
     val status by vm.status.collectAsStateWithLifecycle()
     val auto by vm.autoReconnect.collectAsStateWithLifecycle()
+    val autoClock by vm.autoClock.collectAsStateWithLifecycle()
     val keep by vm.keepAlive.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val route by vm.route.collectAsStateWithLifecycle()
@@ -74,13 +75,14 @@ fun ManageScreen(vm: MainViewModel, onShowLog: () -> Unit, onClose: () -> Unit) 
         ) { vm.setKeepAlive(it) }
 
         SectionLabel("Camera clock")
-        Text(
-            "Sets the camera's date, time and time zone. Recorded files are stamped with it.",
-            color = Palette.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 10.dp),
-        )
+        ToggleRow(
+            "Set automatically",
+            "Copies this phone's date, time and time zone to the camera when it connects.",
+            autoClock,
+        ) { vm.setAutoClock(it) }
         val canSetClock = ready != null && busy == null && status?.sleeping != true && status?.isCapturing != true
         val context = LocalContext.current
-        PrimaryButton(if (busy == "Setting the clock") "Setting…" else "Set to this phone's time", enabled = canSetClock) { vm.setCameraClock() }
+        PrimaryButton(if (busy == "Setting the clock") "Setting…" else "Set to this phone's time now", enabled = canSetClock) { vm.setCameraClock() }
         Spacer(Modifier.height(10.dp))
         GhostButton("Choose date and time", enabled = canSetClock) { pickDateTime(context) { vm.setCameraClock(it) } }
         Spacer(Modifier.height(8.dp))

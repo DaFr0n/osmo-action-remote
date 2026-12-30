@@ -1,10 +1,12 @@
 package com.retweakeverything.osmoremote.ui
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.retweakeverything.osmoremote.AppContainer
 import com.retweakeverything.osmoremote.core.CameraDevice
+import com.retweakeverything.osmoremote.core.CommandException
 import com.retweakeverything.osmoremote.core.ConnectionState
 import com.retweakeverything.osmoremote.core.DiscoveredCamera
 import com.retweakeverything.osmoremote.core.preset.Preset
@@ -13,13 +15,18 @@ import com.retweakeverything.osmoremote.core.workflow.Templates
 import com.retweakeverything.osmoremote.core.workflow.Workflow
 import com.retweakeverything.osmoremote.core.workflow.WorkflowJson
 import com.retweakeverything.osmoremote.protocol.CameraMode
+import com.retweakeverything.osmoremote.protocol.CaptureState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
 import java.util.UUID
@@ -54,7 +61,17 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     private val _keepAlive = MutableStateFlow(c.settings.keepAliveInBackground)
     val keepAlive: StateFlow<Boolean> = _keepAlive
 
+    private val _autoClock = MutableStateFlow(c.settings.autoClock)
+    val autoClock: StateFlow<Boolean> = _autoClock
+
     private var scanJob: Job? = null
+    private var clockSetAt: Long? = null
+
+    init {
+        viewModelScope.launch {
+            connection.map { it is ConnectionState.Ready }.distinctUntilChanged().collectLatest { if (it) syncClock() }
+        }
+    }
 
     fun isPaired(address: String) = c.pairingStore.isPaired(address)
     fun lastDevice(): CameraDevice? = c.pairingStore.lastDevice()
@@ -194,11 +211,38 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
 
     // ---- clock ----
 
-    /** Sets the camera to [time], or to the phone's time at the moment of sending when null. */
-    fun setCameraClock(time: ZonedDateTime? = null) = settingsCommand("Setting the clock") {
+    fun setAutoClock(on: Boolean) {
+        c.settings.autoClock = on
+        _autoClock.value = on
+    }
+
+    /** Runs on connecting. Never disturbs a recording or workflow, and brief dropouts do not repeat it. */
+    private suspend fun syncClock() {
+        delay(CLOCK_DELAY_MS) // let a status from this connection arrive
+        val s = status.value ?: return
+        val recent = clockSetAt?.let { SystemClock.elapsedRealtime() - it < CLOCK_REPEAT_MS } ?: false
+        if (!_autoClock.value || recent || c.runner.isRunning || _busy.value != null) return
+        if (s.isCapturing || s.sleeping || s.captureState == CaptureState.PLAYBACK) return
+        command("Setting the clock") {
+            try {
+                sendClock(null)
+                say("Camera clock set from this phone")
+            } catch (e: CommandException) {
+                say("Camera clock not set: ${e.message}")
+            }
+        }
+    }
+
+    private suspend fun sendClock(time: ZonedDateTime?) {
         val sent = time ?: ZonedDateTime.now()
         // Pairing can take a while; the phone's time is read again once it is done.
         c.connection.setClock({ (time ?: ZonedDateTime.now()).toEpochSecond() }, sent.offset.totalSeconds / 60, sent.zone.id, askApproval)
+        clockSetAt = SystemClock.elapsedRealtime()
+    }
+
+    /** Sets the camera to [time], or to the phone's time at the moment of sending when null. */
+    fun setCameraClock(time: ZonedDateTime? = null) = settingsCommand("Setting the clock") {
+        sendClock(time)
         say("The camera accepted the new date and time. Check its screen.")
     }
 
@@ -257,6 +301,11 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun say(message: String) { _messages.tryEmit(message) }
+
+    private companion object {
+        const val CLOCK_DELAY_MS = 1_500L
+        const val CLOCK_REPEAT_MS = 60 * 60 * 1_000L
+    }
 
     class Factory(private val c: AppContainer) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")

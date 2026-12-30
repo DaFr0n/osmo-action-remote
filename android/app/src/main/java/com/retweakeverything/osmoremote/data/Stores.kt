@@ -60,6 +60,11 @@ class Settings(context: Context) {
         get() = prefs.getString("route", "phone") ?: "phone"
         set(v) = prefs.edit().putString("route", v).apply()
 
+    /** Set the camera's clock from the phone on connecting. */
+    var autoClock: Boolean
+        get() = prefs.getBoolean("auto_clock", true)
+        set(v) = prefs.edit().putBoolean("auto_clock", v).apply()
+
     /** Identifies this install to the camera, which remembers it once approved. */
     val appIdentity: String
         get() = prefs.getString("app_identity", null)
