@@ -173,6 +173,7 @@ class FakeCameraTransport(
                         for (f in DumlAssembler().feed(bytes)) {
                             if (f.cmdSet == 0x00 && f.cmdId == 0x88) {
                                 registered = true
+                                out.trySend(UdpPacket.build(0x01, ByteArray(12) + DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, expo()).encode(), session, 0))
                                 out.trySend(UdpPacket.build(0x01, ByteArray(12) + imageEffect(), session, 0))
                             }
                             if (!registered || f.isResponse) continue
@@ -195,6 +196,7 @@ class FakeCameraTransport(
         }
     }
 
+    private fun expo() = named("cam_expo_param", byteArrayOf(0, 0, shutter.toByte(), (shutter shr 8).toByte(), 0, iso.toByte(), ev.toByte(), auto.toByte()))
     private fun imageEffect() = pushed("cam_image_effect", ByteArray(16).also { it[4] = 6; it[5] = kelvin.toByte(); it[9] = 6; it[10] = kelvin.toByte() })
     private fun slotList() = pushed("cam_custom_mode_params", ("00010${customMode}01" + (1..5).joinToString("") { if (it in savedSlots) "01030${it}0${slotContents.getValue(it).mode}010209" else "01030${it}ff00" }).hexToBytes())
     private fun pushed(name: String, value: ByteArray) = DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, named(name, value)).encode()
@@ -208,6 +210,9 @@ class FakeCameraTransport(
     var changesReachTheSlotInUse = false
     var modeOverWifi = true
     var modeBusy = 0
+    var loadBusy = 0
+    /** As on an Action 4, a shutter speed that is already set is refused. */
+    var refusesSameShutter = false
     var overwriteWorks = true
 
     private fun answerDuml(f: DumlFrame, emit: (ByteArray) -> Unit) {
@@ -248,6 +253,7 @@ class FakeCameraTransport(
             f.cmdId == 0x39 -> answer(0, sharpness)
             f.cmdId == 0x45 -> answer(0, denoise)
             f.cmdId == 0x54 -> answer(0) // accepted without effect, as on an Action 4
+            f.cmdId == 0x28 && refusesSameShutter && shutter == (b[1] or (b[2] shl 8)) -> answer(0xE1)
             f.cmdId == 0xE1 && modeBusy-- > 0 -> answer(0xE1) // seen on an Action 4
             f.cmdId == 0xE1 -> if (modeOverWifi) { modeCode = b[0]; customMode = 0; answer(0) } else answer(0xE0)
             f.cmdId == 0x55 -> emit(f.reply(byteArrayOf(0) + clock + byteArrayOf(0, 0)).encode())
@@ -255,6 +261,7 @@ class FakeCameraTransport(
                 val pid = b[2] or (b[3] shl 8)
                 val known = params[pid]
                 when {
+                    b[0] == 1 && pid == 0x2F && b[6] == 3 && loadBusy-- > 0 -> answer(0xE1) // seen on an Action 4
                     b[0] == 1 && pid == 0x2F -> {
                         if (b[6] == 0 && b[5] in savedSlots) return answer(0xE4) // seen on an Action 4
                         if (b[6] == 1) {
@@ -272,7 +279,7 @@ class FakeCameraTransport(
                         if (b[6] == 3) { if (b[5] !in savedSlots) return answer(0xDF); customMode = b[5]
                             slotContents.getValue(b[5]).let { params.putAll(it.params); sharpness = it.sharpness; denoise = it.denoise; ev = it.ev; auto = it.auto; kelvin = it.kelvin; modeCode = it.mode; resolution = it.rest[0]; fps = it.rest[1]; interval = it.rest[2]; duration = it.rest[3]; iso = it.rest[4]; shutter = it.rest[5] }
                             emit(slotList())
-                            emit(DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, named("cam_expo_param", byteArrayOf(0, 0, shutter.toByte(), (shutter shr 8).toByte(), 0, iso.toByte(), ev.toByte(), auto.toByte()))).encode())
+                            emit(DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, expo()).encode())
                             emit(pushed("cam_video_param_v2", byteArrayOf(resolution.toByte(), fps.toByte())))
                             emit(pushed("cam_lapse_param", byteArrayOf(0, interval.toByte(), (interval shr 8).toByte(), 0, 0, duration.toByte(), (duration shr 8).toByte(), 0, 0)))
                             emit(imageEffect())

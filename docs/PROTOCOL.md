@@ -124,7 +124,7 @@ sharpness -1 and noise reduction +1 while Image Adjustment is on Default (`E3`),
 (`E3`), photo size `04` (`E3`), EV once in timelapse and colour when already Normal (`E1`), and `00/6A`
 (`E0`). White balance (`cam_image_effect`) matched what was sent. `02/55` reads the clock
 back. `02/54` answers `00` but leaves the clock alone; `00/4A` with the local time
-moved it (one run, not yet tried from a clock that is far off). The commands were captured on other Osmo cameras,
+moves it. Not yet tried from a clock that is far off. The commands were captured on other Osmo cameras,
 mainly an Action 6. The app reads a parameter before writing
 it, reads it again afterwards, and skips parameters the camera does not report.
 

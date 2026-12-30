@@ -163,6 +163,24 @@ class ApplyPresetTest {
         mgr.disconnect()
     }
 
+    @Test fun aShutterSpeedThatIsAlreadySetIsNotAFailure() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        mgr.applyPreset(preset("astro")) {}
+        fake.refusesSameShutter = true
+        val shutter = mgr.applyPreset(preset("astro")) {}.single { it.name == "Shutter" }
+        assertEquals(true to "20s, already set", shutter.ok to shutter.detail)
+        mgr.disconnect()
+    }
+
+    @Test fun emptySlotsAreNotCheckedFirst() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        mgr.storeAll(listOf(preset("everyday"))) {}
+        assertTrue("no mode switch is needed", fake.dumlReceived.none { it.cmdSet == 0x02 && it.cmdId == 0xE1 })
+        mgr.disconnect()
+    }
+
     @Test fun aMissedApprovalChangesNothing() = runTest {
         val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
         val mgr = connect(fake)
@@ -189,6 +207,7 @@ class ApplyPresetTest {
         assertEquals(emptyList<Int>(), deleted())
 
         fake.modeBusy = 2 // a busy camera must not lead to deleting good slots
+        fake.loadBusy = 2
         val same = mgr.storeAll(DefaultPresets.all) {}
         assertEquals(emptyList<Int>(), deleted())
         assertTrue(same.all { (_, r) -> r.all { it.ok } })

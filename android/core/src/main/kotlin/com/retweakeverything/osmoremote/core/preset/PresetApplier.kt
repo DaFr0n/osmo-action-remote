@@ -47,7 +47,10 @@ class PresetApplier(private val channel: SettingsChannel) {
             p.shutter?.let { text ->
                 val s = Shutter.parse(text)
                 if (s == null) results += SettingResult("Shutter", false, "\"$text\" is not a shutter speed")
-                else command("Shutter", text, DumlCommands.shutter(s))
+                else command("Shutter", text, DumlCommands.shutter(s), alreadySet = {
+                    val v = channel.reported("cam_expo_param")
+                    v != null && v.size > 7 && v[7].toInt() == 4 && shows(v, s)
+                })
             }
             p.iso?.let { command("ISO", "$it", DumlCommands.iso(3 + doublings(it, 100))) }
         } else {
@@ -90,7 +93,7 @@ class PresetApplier(private val channel: SettingsChannel) {
         val exposure = channel.reported("cam_expo_param")?.takeIf { it.size > 7 } ?: return false
         if (p.manual) {
             val s = p.shutter?.let { Shutter.parse(it) } ?: return false
-            if (exposure.u16(2) != (s.whole or if (s.reciprocal) 0x8000 else 0) || exposure.u8(4) != s.decimal) return false
+            if (!shows(exposure, s)) return false
             if (p.iso == null || exposure.u8(5) != 3 + doublings(p.iso, 100)) return false
         }
         if (p.kelvin != 0 && (channel.reported("cam_image_effect")?.size ?: 0) <= 11) return false
@@ -103,6 +106,12 @@ class PresetApplier(private val channel: SettingsChannel) {
             if (answers.any { it?.size != 1 }) return false
         }
         return differences(p).isEmpty()
+    }
+
+    /** Whether a `cam_expo_param` value holds shutter speed [s]. */
+    private fun shows(exposure: ByteArray, s: Shutter): Boolean {
+        val whole = (exposure[2].toInt() and 0xFF) or ((exposure[3].toInt() and 0xFF) shl 8)
+        return whole == (s.whole or if (s.reciprocal) 0x8000 else 0) && (exposure[4].toInt() and 0xFF) == s.decimal
     }
 
     /** What the camera shows now that differs from [p]. Only compares what it reports; changes nothing. */
@@ -144,12 +153,17 @@ class PresetApplier(private val channel: SettingsChannel) {
     }
 
     /** Sends [alternatives] in turn until one is accepted. */
-    private suspend fun command(name: String, value: String, vararg alternatives: DumlRequest) {
+    private suspend fun command(name: String, value: String, vararg alternatives: DumlRequest, alreadySet: () -> Boolean = { false }) {
         var problem = "no answer"
         for (r in alternatives) {
             var code = codeOf(r)
             var tries = 1
-            while (code == DumlCommands.TRY_AGAIN && tries++ < 5) { delay(RETRY_MS); code = codeOf(r) }
+            while (code == DumlCommands.TRY_AGAIN && tries++ < 5) {
+                // An Action 4 also says "not now" to a value that it already has.
+                if (alreadySet()) { results += SettingResult(name, true, "$value, already set"); return }
+                delay(RETRY_MS)
+                code = codeOf(r)
+            }
             if (code == 0) { results += SettingResult(name, true, value); return }
             problem = code?.let { DumlCommands.refusal(it) } ?: "no answer"
         }

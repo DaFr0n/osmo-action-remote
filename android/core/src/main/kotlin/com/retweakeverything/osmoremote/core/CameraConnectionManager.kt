@@ -9,6 +9,7 @@ import com.retweakeverything.osmoremote.protocol.CameraStatus
 import com.retweakeverything.osmoremote.protocol.CaptureState
 import com.retweakeverything.osmoremote.protocol.Commands
 import com.retweakeverything.osmoremote.protocol.DumlCommands
+import com.retweakeverything.osmoremote.protocol.DumlRequest
 import com.retweakeverything.osmoremote.protocol.KeyCode
 import com.retweakeverything.osmoremote.protocol.RsdkFrame
 import kotlinx.coroutines.CancellationException
@@ -491,8 +492,7 @@ class CameraConnectionManager(
         withAppLink(prompt, overWifi = true) { d ->
             var mode = first.mode
             val done = mutableListOf<Preset>()
-            if (sent.isEmpty()) keepMatching(d, presets, sent, checks)
-            val loaded = sent.isNotEmpty() || checks.isNotEmpty()
+            val loaded = sent.isEmpty() && keepMatching(d, presets, sent, checks)
             for (p in presets.filter { it.slot !in sent }) {
                 if (p != first || loaded) {
                     // Also needed within one mode: it leaves the slot that was just saved.
@@ -518,18 +518,21 @@ class CameraConnectionManager(
     /**
      * Leaves slots alone that already hold their preset. Rewriting one means
      * deleting it, and the camera then forgets that it was in Quick Switch.
+     * Returns whether slots were loaded, so that the camera is not where it was.
      */
-    private suspend fun keepMatching(d: SettingsChannel, presets: List<Preset>, sent: MutableMap<Int, List<SettingResult>>, checks: MutableMap<Int, List<SettingResult>>) {
+    private suspend fun keepMatching(d: SettingsChannel, presets: List<Preset>, sent: MutableMap<Int, List<SettingResult>>, checks: MutableMap<Int, List<SettingResult>>): Boolean {
+        d.request(DumlCommands.subscribe(SLOT_LIST, SLOT_LIST_ID), attempts = 1, timeoutMs = 500)
+        waitUntil(1_000) { d.reported(SLOT_LIST) != null }
+        val candidates = presets.filter { p -> d.reported(SLOT_LIST)?.let { DumlCommands.slotMode(it, p.slot) } == p.mode.code }
+        if (candidates.isEmpty()) return false
         // Loading slots needs a way back to a normal mode afterwards.
         // "Not now" still means that the camera knows the command, and deleting a good slot is worse than a wait.
-        if (switchMode(d, presets.first().mode) !in listOf(0, DumlCommands.TRY_AGAIN)) return
-        (listOf(SLOT_LIST) + SLOT_VALUES).forEachIndexed { i, name -> d.request(DumlCommands.subscribe(name, SLOT_LIST_ID + 0x10 + i), attempts = 1, timeoutMs = 500) }
-        waitUntil(1_000) { d.reported(SLOT_LIST) != null }
-        for (p in presets) {
-            val list = d.reported(SLOT_LIST) ?: return
-            if (DumlCommands.slotMode(list, p.slot) != p.mode.code) continue
+        if (switchMode(d, presets.first().mode) !in listOf(0, DumlCommands.TRY_AGAIN)) return false
+        delay(MODE_SETTLE_MS)
+        SLOT_VALUES.forEachIndexed { i, name -> d.request(DumlCommands.subscribe(name, SLOT_LIST_ID + 0x10 + i), attempts = 1, timeoutMs = 500) }
+        for (p in candidates) {
             logger.log("---- does C${p.slot} need saving? ----")
-            if (d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, p.slot, SLOT_LOAD), attempts = 1, timeoutMs = 4_000)?.firstOrNull()?.toInt() != 0) continue
+            if (loadSlot(d, p.slot) != 0) continue
             waitUntil(SLOT_LOAD_MS) { d.reported(SLOT_LIST)?.getOrNull(2)?.toInt() == p.slot }
             delay(2 * VALUES_MS)
             if (PresetApplier(d).holds(p)) {
@@ -540,14 +543,20 @@ class CameraConnectionManager(
         // Back to a normal mode, so that what follows cannot touch the last slot.
         switchMode(d, presets.first().mode)
         delay(MODE_SETTLE_MS)
+        return true
     }
 
-    /** Switches to a normal mode over Wi-Fi. The camera can be busy for a moment after a save or another switch. */
-    private suspend fun switchMode(d: SettingsChannel, mode: CameraMode): Int? {
+    /** Switches to a normal mode over Wi-Fi. */
+    private suspend fun switchMode(d: SettingsChannel, mode: CameraMode): Int? = whenReady(d, DumlCommands.mode(mode.code))
+
+    private suspend fun loadSlot(d: SettingsChannel, slot: Int): Int? = whenReady(d, DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_LOAD))
+
+    /** The camera can be busy for a moment after a save or a switch. Returns its last answer. */
+    private suspend fun whenReady(d: SettingsChannel, r: DumlRequest): Int? {
         var code: Int? = null
         for (i in 0 until 6) {
             if (i > 0) delay(500)
-            code = d.request(DumlCommands.mode(mode.code), attempts = 1)?.firstOrNull()?.toInt()?.and(0xFF)
+            code = d.request(r, attempts = 1, timeoutMs = 4_000)?.firstOrNull()?.toInt()?.and(0xFF)
             if (code != DumlCommands.TRY_AGAIN) break
         }
         return code
@@ -584,7 +593,7 @@ class CameraConnectionManager(
         listOf("cam_image_effect", "cam_expo_param").forEachIndexed { i, name -> d.request(DumlCommands.subscribe(name, SLOT_LIST_ID + 1 + i), attempts = 1, timeoutMs = 500) }
         for (p in presets.sortedByDescending { it.slot }) {
             logger.log("---- checking C${p.slot} ----")
-            val code = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, p.slot, SLOT_LOAD), attempts = 1, timeoutMs = 4_000)?.firstOrNull()?.toInt()?.and(0xFF)
+            val code = loadSlot(d, p.slot)
             if (code != 0) { into[p.slot] = listOf(SettingResult("Check of C${p.slot}", false, "the camera did not load it")); continue }
             // The third byte of the list is the slot in use. Wait the full time on a camera that does not say.
             waitUntil(SLOT_LOAD_MS) { d.reported(SLOT_LIST)?.getOrNull(2)?.toInt() == p.slot }
