@@ -1,10 +1,19 @@
 name: Release
 
-# Push a tag like v0.2.0 to build a signed APK and the ESP32 relay images and
+# Push a tag like v0.2.0, or use "Run workflow" on the Actions page, to build a signed APK and the ESP32 relay images and
 # publish them on the Releases page.
 on:
   push:
     tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, for example v0.3.0
+        required: true
+        default: v0.3.0
+
+env:
+  TAG: ${{ inputs.version || github.ref_name }}
 
 permissions:
   contents: read
@@ -47,7 +56,8 @@ jobs:
       - name: Work out version from the tag
         id: ver
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="$TAG"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::the version must look like v0.3.0"; exit 1; }
           name="${tag#v}"
           IFS=. read -r major minor patch <<< "${name%%-*}"
           echo "name=$name" >> "$GITHUB_OUTPUT"
@@ -100,7 +110,7 @@ jobs:
 
       - name: Write release notes
         run: |
-          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          notes="docs/releases/${TAG}.md"
           if [ -f "$notes" ]; then cat "$notes" > release-notes.md
           else echo "::warning::$notes not found; publishing install notes only"; : > release-notes.md; fi
           sed "s/<version>/${{ steps.ver.outputs.name }}/g" docs/releases/install.md >> release-notes.md
@@ -109,7 +119,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "$GITHUB_REF_NAME"
+          gh release create "$TAG" --target "$GITHUB_SHA"
           osmo-action-remote-${{ steps.ver.outputs.name }}.apk
           osmo-action-remote-${{ steps.ver.outputs.name }}.apk.sha256
           firmware-dist/osmo-bridge-esp32.bin
@@ -118,4 +128,4 @@ jobs:
           firmware-dist/SHA256SUMS
           case/esp32-c3-supermini-case.3mf
           case/esp32-c3-supermini-case.step
-          --title "$GITHUB_REF_NAME" --notes-file release-notes.md --generate-notes
+          --title "$TAG" --notes-file release-notes.md --generate-notes

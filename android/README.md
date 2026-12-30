@@ -94,7 +94,8 @@ One-time signing setup:
    | `OSMO_KEY_ALIAS` | `osmo` |
    | `OSMO_KEY_PASSWORD` | key password (same as keystore password for PKCS12) |
 
-3. Release: write `docs/releases/v0.2.0.md`, commit, then `git tag v0.2.0 && git push origin v0.2.0`
+3. Release: write `docs/releases/v0.2.0.md`, commit, then `git tag v0.2.0 && git push origin v0.2.0`,
+   or open Actions > Release > **Run workflow** and enter the version
 
 The version name comes from the tag and the version code is
 `major * 10000 + minor * 100 + patch`. Locally, a release build is signed only
