@@ -31,8 +31,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Keeps the last few hundred log lines in memory for the in-app log view. */
-class RingLogger(private val capacity: Int = 300) : Logger {
+/** Keeps the last couple of thousand log lines in memory for the in-app log view. */
+class RingLogger(private val capacity: Int = 2_000) : Logger {
     private val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
     private val _lines = MutableStateFlow<List<String>>(emptyList())
     val lines: StateFlow<List<String>> = _lines

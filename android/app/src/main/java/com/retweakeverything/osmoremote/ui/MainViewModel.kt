@@ -187,6 +187,11 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         say(if (confirmed) "Saved to C$slot on the camera" else "The camera accepted it, but C$slot is not confirmed. Check it on the camera.")
     }
 
+    fun logCameraSettings() = settingsCommand("Reading the camera") {
+        c.connection.logSettings(prompt)
+        say("Done. Open the connection log and share it.")
+    }
+
     fun switchToSlot(slot: Int) = settingsCommand("Switching to C$slot") {
         c.connection.selectCustomMode(slot)
         say("Camera is on C$slot")

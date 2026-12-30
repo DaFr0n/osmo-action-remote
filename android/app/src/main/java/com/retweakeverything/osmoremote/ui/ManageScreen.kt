@@ -104,6 +104,8 @@ fun ManageScreen(vm: MainViewModel, onShowLog: () -> Unit, onClose: () -> Unit) 
         Spacer(Modifier.height(10.dp))
         GhostButton("View connection log", onClick = onShowLog)
         Spacer(Modifier.height(10.dp))
+        GhostButton(if (busy == "Reading the camera") "Reading…" else "Read camera settings into the log", enabled = canSetClock) { vm.logCameraSettings() }
+        Spacer(Modifier.height(10.dp))
         val uri = LocalUriHandler.current
         GhostButton("Source code, help and ESP32 firmware") { uri.openUri(Links.REPO) }
     }

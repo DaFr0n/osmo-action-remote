@@ -21,6 +21,14 @@ class DumlTest {
         assertEquals("ea070c1e0c051e3c00", DumlCommands.clockCommands(t, 60, "Europe/Paris")[1].payload.toHex())
     }
 
+    /** Replies recorded from an Action 4. */
+    @Test fun readsWhatAnActionFourReports() {
+        assertEquals(DumlCommands.clockValue("00ea070c1e0c08110000".hexToBytes()), 1_798_632_497L) // 2026-12-30 12:08:17
+        val (name, value) = DumlCommands.namedValue("02060000c40000000000002a00100063616d5f696d6167655f656666656374000000000000100000000000062a000100062a0000000000".hexToBytes())!!
+        assertEquals("cam_image_effect", name)
+        assertEquals("00000000062a000100062a0000000000", value.toHex())
+    }
+
     @Test fun subscriptionNamesTheValue() = assertEquals(
         "02020000df690000000000" + "10000a00" + "63616d5f737461747573" + "00000000",
         DumlCommands.subscribe("cam_status", 0x69DF).payload.toHex(),

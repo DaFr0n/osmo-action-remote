@@ -94,7 +94,9 @@ class FakeCameraTransport(
     var refuseAppLinks = 0
     var needsApproval = false
     val params = mutableMapOf(0x00 to 0, 0x08 to 0, 0x09 to 2, 0x0F to 7, 0x34 to 0)
-    var sharpnessBytes = 1
+    var evBusy = 0
+    var clockWorks = true
+    private var clock = byteArrayOf(0xEA.toByte(), 0x07, 1, 1, 0, 0, 0)
     val refusedCommands = mutableSetOf<Int>()
     val dumlReceived = mutableListOf<DumlFrame>()
     val savedSlots = mutableSetOf<Int>()
@@ -158,7 +160,10 @@ class FakeCameraTransport(
                         check(UdpPacket.u16(bytes, 10) == (lastSeq + 8 and 0xFFFF)) { "sequence out of step" }
                         lastSeq = UdpPacket.u16(bytes, 10)
                         for (f in DumlAssembler().feed(bytes)) {
-                            if (f.cmdSet == 0x00 && f.cmdId == 0x88) registered = true
+                            if (f.cmdSet == 0x00 && f.cmdId == 0x88) {
+                                registered = true
+                                out.trySend(UdpPacket.build(0x01, ByteArray(12) + DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, IMAGE_EFFECT.hexToBytes()).encode(), session, 0))
+                            }
                             if (!registered || f.isResponse) continue
                             out.trySend(UdpPacket.build(0x01, ByteArray(12) + f.reply(ByteArray(0)).encode(), session, 0)) // delivery only
                             answerDuml(f) { out.trySend(UdpPacket.build(0x01, ByteArray(12) + it, session, 0)) }
@@ -191,8 +196,10 @@ class FakeCameraTransport(
             f.cmdSet == 0x00 && f.cmdId == 0x6A -> answer(0xE0) // seen on an Action 4
             f.cmdSet != 0x02 -> answer(0)
             f.cmdId in refusedCommands -> answer(0xE0)
-            f.cmdId == 0x38 && b.size != sharpnessBytes -> answer(0xE3)
-            f.cmdId == 0x39 -> emit(f.reply(ByteArray(1 + sharpnessBytes)).encode())
+            f.cmdId == 0x42 -> answer(0xE1) // already Normal, seen on an Action 4
+            f.cmdId == 0x2E && evBusy-- > 0 -> answer(0xE1)
+            f.cmdId == 0x54 -> { if (clockWorks) clock = f.payload.copyOf(7); answer(0) }
+            f.cmdId == 0x55 -> emit(f.reply(byteArrayOf(0) + clock + byteArrayOf(0, 0)).encode())
             f.cmdId == 0x8E -> {
                 val pid = b[2] or (b[3] shl 8)
                 val known = params[pid]
@@ -341,3 +348,6 @@ class FakeRoute(
     }
     override fun newTransport(): CameraTransport = transport()
 }
+
+/** `cam_image_effect` as an Action 4 sent it: Normal colour, 5500 K. */
+const val IMAGE_EFFECT = "02060000bd0000000000002a00100063616d5f696d6167655f656666656374000000000000100000000000063700060006370000000000"

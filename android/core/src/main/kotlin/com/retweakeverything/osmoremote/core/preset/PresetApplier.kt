@@ -1,6 +1,7 @@
 package com.retweakeverything.osmoremote.core.preset
 
 import com.retweakeverything.osmoremote.core.CommandException
+import com.retweakeverything.osmoremote.core.SettingsChannel
 import com.retweakeverything.osmoremote.protocol.CameraMode
 import com.retweakeverything.osmoremote.protocol.DumlCommands
 import com.retweakeverything.osmoremote.protocol.DumlCommands.Param
@@ -17,7 +18,7 @@ data class SettingResult(val name: String, val ok: Boolean, val detail: String)
  * parameter is read before it is written and read again afterwards. The camera
  * must already be in the preset's mode.
  */
-class PresetApplier(private val request: suspend (DumlRequest) -> ByteArray?) {
+class PresetApplier(private val channel: SettingsChannel) {
     private val results = mutableListOf<SettingResult>()
     private var answered = false
     private var silent = 0
@@ -39,7 +40,7 @@ class PresetApplier(private val request: suspend (DumlRequest) -> ByteArray?) {
         if (video) p.eis?.let { param("Stabilisation", Param.STABILISATION, it, names = SettingLabels.stabilisation) }
         // Ultra Wide is not offered in every mode; Wide is the closest.
         p.fov?.let { param("FOV", Param.FOV, it, fallback = if (it == 0) 1 else null, names = SettingLabels.fov) }
-        if (video) command("Colour", "Normal", DumlCommands.colour(0x3F), DumlCommands.colour(0x00))
+        if (video) colourNormal()
 
         command("Exposure", if (p.manual) "Manual" else "Auto", DumlCommands.exposureMode(p.manual))
         if (p.manual) {
@@ -57,7 +58,7 @@ class PresetApplier(private val request: suspend (DumlRequest) -> ByteArray?) {
         }
         p.kelvin?.let { command("White balance", if (it == 0) "Auto" else "${it}K", DumlCommands.whiteBalance(it)) }
         if (video) {
-            p.sharpness?.let { sharpness(it) }
+            p.sharpness?.let { command("Sharpness", "$it", DumlCommands.sharpness(it)) }
             p.noiseReduction?.let { command("Noise reduction", "$it", DumlCommands.noiseReduction(it)) }
         }
         if (timelapse && p.intervalTenths != null) {
@@ -76,7 +77,7 @@ class PresetApplier(private val request: suspend (DumlRequest) -> ByteArray?) {
     }
 
     private suspend fun ask(r: DumlRequest): ByteArray? {
-        val reply = request(r)
+        val reply = channel.request(r)
         if (reply != null) answered = true
         else if (!answered && ++silent >= 3) {
             throw CommandException("the camera paired but ignores settings commands")
@@ -84,34 +85,28 @@ class PresetApplier(private val request: suspend (DumlRequest) -> ByteArray?) {
         return reply
     }
 
-    /**
-     * An Action 4 knows the one-byte command but refused its value. When that
-     * happens, use the shape the camera itself reports, and ask what it offers so
-     * the log shows it.
-     */
-    private suspend fun sharpness(value: Int) {
-        val refused = ask(DumlCommands.sharpness(value))?.firstOrNull()?.toInt()?.and(0xFF)
-        if (refused == 0) { results += SettingResult("Sharpness", true, "$value"); return }
-        val body = ask(DumlCommands.getSharpness())?.takeIf { it.size > 2 && it[0].toInt() == 0 }?.drop(1)?.toByteArray()
-        if (body != null) {
-            body[0] = value.toByte()
-            if (ask(DumlCommands.sharpnessRaw(body))?.firstOrNull()?.toInt() == 0) { results += SettingResult("Sharpness", true, "$value"); return }
-        }
-        ask(DumlCommands.subscribe("camcap_sharpness", 0x69DF))
-        ask(DumlCommands.subscribe("cam_image_effect", 0x69E0))
-        delay(LISTEN_MS)
-        results += SettingResult("Sharpness", false, refused?.let { DumlCommands.refusal(it) } ?: "no answer")
-    }
-
     /** Sends [alternatives] in turn until one is accepted. */
     private suspend fun command(name: String, value: String, vararg alternatives: DumlRequest) {
         var problem = "no answer"
         for (r in alternatives) {
-            val code = ask(r)?.firstOrNull()?.toInt()?.and(0xFF)
+            var code = codeOf(r)
+            var tries = 1
+            while (code == DumlCommands.TRY_AGAIN && tries++ < 3) { delay(RETRY_MS); code = codeOf(r) }
             if (code == 0) { results += SettingResult(name, true, value); return }
             problem = code?.let { DumlCommands.refusal(it) } ?: "no answer"
         }
         results += SettingResult(name, false, problem)
+    }
+
+    private suspend fun codeOf(r: DumlRequest) = ask(r)?.firstOrNull()?.toInt()?.and(0xFF)
+
+    /** An Action 4 refuses to set the colour it already has, so look first. */
+    private suspend fun colourNormal() {
+        // The camera sends this about twice a second, so the first one may still be on its way.
+        repeat(6) { if (channel.reported("cam_image_effect") == null) delay(200) }
+        val now = channel.reported("cam_image_effect")?.getOrNull(2)?.toInt()?.and(0xFF)
+        if (now == 0x00 || now == 0x3F) results += SettingResult("Colour", true, "Normal, already set")
+        else command("Colour", "Normal", DumlCommands.colour(0x3F), DumlCommands.colour(0x00))
     }
 
     private suspend fun param(name: String, pid: Int, value: Int, fallback: Int? = null, names: Map<Int, String> = mapOf(0 to "Off", 1 to "On")) {
@@ -141,5 +136,5 @@ class PresetApplier(private val request: suspend (DumlRequest) -> ByteArray?) {
 
     private fun doublings(value: Int, base: Int): Int = (value / base).countTrailingZeroBits()
 
-    private companion object { const val LISTEN_MS = 800L }
+    private companion object { const val RETRY_MS = 400L }
 }

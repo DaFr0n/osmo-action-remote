@@ -134,7 +134,25 @@ object DumlCommands {
 
     // ---- finding out what a camera supports ----
     fun getSharpness() = camera(0x39)
-    fun sharpnessRaw(body: ByteArray) = DumlRequest(CAMERA, 0x02, 0x38, body)
+    fun getNoiseReduction() = camera(0x45)
+
+    /** Name and content of a `00/99` message, or null for other kinds. */
+    fun namedValue(p: ByteArray): Pair<String, ByteArray>? {
+        if (p.size < 23 || p.getU8(0) != 2 || p.getU8(1) != 6) return null
+        val nameEnd = 15 + p.getU16(13)
+        val start = nameEnd + 8
+        if (p.size < start) return null
+        val n = p.getU16(nameEnd + 6)
+        return if (p.size < start + n) null else String(p, 15, nameEnd - 15, Charsets.US_ASCII) to p.copyOfRange(start, start + n)
+    }
+
+    /** The clock in a [getClock] reply as seconds since 1970 in the camera's local time, or null. */
+    fun clockValue(reply: ByteArray): Long? {
+        if (reply.size < 8 || reply.getU8(0) != 0) return null
+        return runCatching {
+            LocalDateTime.of(reply.getU16(1), reply.getU8(3), reply.getU8(4), reply.getU8(5), reply.getU8(6), reply.getU8(7)).toEpochSecond(ZoneOffset.UTC)
+        }.getOrNull()
+    }
 
     /** Asks for a named value, such as `camcap_sharpness`. It arrives as separate `00/99` messages. */
     fun subscribe(name: String, id: Int): DumlRequest {
@@ -147,7 +165,11 @@ object DumlCommands {
         return DumlRequest(SYSTEM, 0x00, 0x99, head + n + ByteArray(4))
     }
 
+    /** Seen when a command follows the previous one too closely, and also for settings that cannot change now. */
+    const val TRY_AGAIN = 0xE1
+
     fun refusal(code: Int): String = when (code) {
+        TRY_AGAIN -> "not possible right now"
         0xD8 -> "not ready"
         0xD9 -> "not possible in this mode"
         0xDF, 0xE3 -> "value not accepted"

@@ -45,6 +45,7 @@ class Datalink(
     private val sendLock = Mutex()
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<ByteArray>>()
     private val jobs = mutableListOf<Job>()
+    private val values = ConcurrentHashMap<String, ByteArray>()
     private val heard = mutableSetOf<Int>()
 
     suspend fun open() {
@@ -135,12 +136,16 @@ class Datalink(
         readCursors(p)
         for (f in DumlAssembler().feed(p)) {
             if (heard.add((f.cmdSet shl 8) or f.cmdId)) logger.log("wifi heard %02x/%02x flags=%02x len=%d".format(f.cmdSet, f.cmdId, f.flags, f.payload.size))
-            // Values asked for by name: rare, and the log is where they are read.
-            if (!f.isResponse && f.cmdSet == 0x00 && f.cmdId == 0x99) logger.log("wifi value ${f.payload.toHex().take(400)}")
+            if (!f.isResponse && f.cmdSet == 0x00 && f.cmdId == 0x99) DumlCommands.namedValue(f.payload)?.let { (name, value) ->
+                if (!values[name].contentEquals(value)) logger.log("wifi value $name ${value.toHex().take(800)}")
+                values[name] = value
+            }
             // An empty reply only confirms delivery; the real one follows.
             if (f.isResponse && f.payload.isNotEmpty()) pending[f.seq]?.complete(f.payload)
         }
     }
+
+    override fun reported(name: String): ByteArray? = values[name]
 
     override suspend fun request(r: DumlRequest, attempts: Int, timeoutMs: Long): ByteArray? {
         repeat(attempts) {

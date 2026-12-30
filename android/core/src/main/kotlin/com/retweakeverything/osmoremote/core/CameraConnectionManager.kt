@@ -388,7 +388,7 @@ class CameraConnectionManager(
         val now = status.value
         if (now == null || now.modeCode != preset.mode.code || now.customMode != 0) setMode(preset.mode)
         return withAppLink(prompt, overWifi = true) { d ->
-            val results = PresetApplier { d.request(it) }.apply(preset)
+            val results = PresetApplier(d).apply(preset)
             val problem = clock?.let { sendClock(d, it) }
             if (clock == null) results else results + SettingResult("Date and time", problem == null, problem ?: "set from this phone")
         }
@@ -411,6 +411,23 @@ class CameraConnectionManager(
         return status.value?.customMode == slot
     }
 
+    /**
+     * Writes everything the camera will tell about its settings to the log.
+     * Comparing two of these, before and after changing something on the camera,
+     * shows how it encodes that setting. Only reads.
+     */
+    suspend fun logSettings(prompt: (String) -> Unit) {
+        withAppLink(prompt, overWifi = true) { d ->
+            logger.log("---- camera settings ----")
+            for (pid in 0..LAST_PARAM) d.request(DumlCommands.getParam(pid), attempts = 1, timeoutMs = 500)
+            d.request(DumlCommands.getSharpness(), attempts = 1)
+            d.request(DumlCommands.getNoiseReduction(), attempts = 1)
+            READABLE.forEachIndexed { i, name -> d.request(DumlCommands.subscribe(name, 0x6A00 + i), attempts = 1, timeoutMs = 500) }
+            delay(1_500) // the values follow on their own
+            logger.log("---- end of camera settings ----")
+        }
+    }
+
     /** Sets the camera's date, time and time zone. */
     suspend fun setClock(clock: CameraClock, prompt: (String) -> Unit) {
         withAppLink(prompt, overWifi = true) { d -> sendClock(d, clock)?.let { throw CommandException("clock not set: $it") } }
@@ -422,11 +439,13 @@ class CameraConnectionManager(
         // Read the time only now: opening the link may have taken a minute.
         for (r in DumlCommands.clockCommands(clock.epochSeconds(), clock.utcOffsetMinutes, clock.zoneId)) {
             val code = d.request(r, attempts = 1)?.firstOrNull()?.toInt()?.and(0xFF) ?: continue
-            if (code == 0) {
-                d.request(DumlCommands.getClock(), attempts = 1) // for the log only: its layout is not documented
-                return null
-            }
-            problem = DumlCommands.refusal(code)
+            if (code != 0) { problem = DumlCommands.refusal(code); continue }
+            // Accepting is not the same as setting: read it back where the camera allows.
+            val shown = d.request(DumlCommands.getClock(), attempts = 1)?.let { DumlCommands.clockValue(it) } ?: return null
+            val off = shown - (clock.epochSeconds() + clock.utcOffsetMinutes * 60L)
+            logger.log("camera clock is ${off}s from the time sent")
+            if (off in -CLOCK_TOLERANCE_S..CLOCK_TOLERANCE_S) return null
+            problem = "accepted, but the camera's clock did not change"
         }
         return problem
     }
@@ -458,7 +477,13 @@ class CameraConnectionManager(
         const val MAX_COUNTDOWN_MS = 15_000L
         /** The longest exposure is 30 s; allow time to save it. */
         const val PHOTO_FINISH_MS = 45_000L
+        const val CLOCK_TOLERANCE_S = 5L
         const val RESTORE_MS = 40_000L
+        const val LAST_PARAM = 0x60
+        val READABLE = listOf(
+            "cam_image_effect", "cam_expo_param", "shutter_param", "cam_video_param_v2", "cam_lapse_param", "cam_photo_param_new",
+            "cam_custom_mode_params", "camcap_custom_mode", "camcap_sharpness", "camcap_denoise", "camcap_color_mode", "camcap_shutter_max", "camcap_fov",
+        )
         const val SLOT_SAVE = 0
         const val SLOT_LOAD = 3
         const val MAX_QS_STEPS = 16

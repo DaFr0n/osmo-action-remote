@@ -6,6 +6,9 @@ import com.retweakeverything.osmoremote.protocol.DumlRequest
 interface SettingsChannel {
     /** Null when the camera stays silent. */
     suspend fun request(r: DumlRequest, attempts: Int = 2, timeoutMs: Long = 1_500): ByteArray?
+
+    /** The last value the camera reported by itself under [name], such as `cam_image_effect`. */
+    fun reported(name: String): ByteArray? = null
 }
 
 /** The camera's own Wi-Fi network. The app module implements it with Android's APIs. */

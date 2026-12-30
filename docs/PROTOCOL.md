@@ -119,8 +119,11 @@ camera's network and sends everything there: a knock on TCP 7001, then DUML in
 sequenced packets on UDP 9004 (`Datalink`, `UdpPacket`). Storing a custom mode is
 a `02/8E` parameter and stays on Bluetooth.
 
-Over Wi-Fi an Action 4 accepted a full preset except sharpness (`E3`, value not
-accepted) and `00/6A` (`E0`). The commands were captured on other Osmo cameras,
+Over Wi-Fi an Action 4 accepted every setting in the five default presets except:
+sharpness -1 and noise reduction +1 (`E3`; 0 is accepted), Ultra Wide in timelapse
+(`E3`), EV once in timelapse and colour when already Normal (`E1`), and `00/6A`
+(`E0`). `02/55` reads the clock back; it and white balance (`cam_image_effect`)
+matched what was sent. The commands were captured on other Osmo cameras,
 mainly an Action 6. The app reads a parameter before writing
 it, reads it again afterwards, and skips parameters the camera does not report.
 
@@ -140,7 +143,7 @@ it, reads it again afterwards, and skips parameters the camera does not report.
 | Sharpness, noise reduction | `02/38`, `02/44` | signed byte |
 | Timelapse | `02/6C` | `04 00 00`, interval in 0.1 s:2, duration in s:4, seven zeros |
 | Clock | `00/6A` to receiver `28` | `01 00`, unix seconds:8, UTC offset minutes:2, zone name |
-| Clock, older cameras | `02/54` (Pocket 2) or `00/4A` | year:2, month, day, hour, minute, second in local time; `02/54` adds UTC offset minutes:2. Not yet confirmed on an Action 4 |
+| Clock, older cameras | `02/54` (Pocket 2) or `00/4A` | year:2, month, day, hour, minute, second in local time; `02/54` adds UTC offset minutes:2. An Action 4 accepts it |
 
 Replies start with `00` for success; `D9` wrong state, `DF`/`E3` bad value, `E0`
 not supported. Sources:

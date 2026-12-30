@@ -80,11 +80,32 @@ class ApplyPresetTest {
         mgr.disconnect()
     }
 
-    @Test fun sharpnessFollowsTheShapeTheCameraReports() = runTest {
-        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; sharpnessBytes = 2 }
+    @Test fun aMomentarilyBusyCameraIsAskedAgain() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; evBusy = 2 }
         val mgr = connect(fake)
-        assertEquals(emptyList<String>(), mgr.applyPreset(preset("everyday")) {}.filterNot { it.ok }.map { it.name })
-        assertEquals("ff00", fake.sent(0x38))
+        assertEquals(emptyList<String>(), mgr.applyPreset(preset("sunset")) {}.filterNot { it.ok }.map { it.name })
+        mgr.disconnect()
+    }
+
+    @Test fun aClockThatDoesNotChangeIsReported() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; clockWorks = false }
+        val mgr = connect(fake)
+        try {
+            mgr.setClock(CameraClock(0, "Europe/London") { 1_798_628_730L }) {}
+            fail("expected CommandException")
+        } catch (e: CommandException) {
+            assertTrue(e.message!!, e.message!!.contains("did not change"))
+        }
+        mgr.disconnect()
+    }
+
+    @Test fun readingSettingsChangesNothing() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        val before = fake.params.toMap()
+        mgr.logSettings {}
+        assertEquals(before, fake.params.toMap())
+        assertTrue(fake.dumlReceived.filter { it.cmdSet == 0x02 }.all { (it.cmdId == 0x8E && it.payload[0].toInt() == 0) || it.cmdId == 0x39 || it.cmdId == 0x45 })
         mgr.disconnect()
     }
 
