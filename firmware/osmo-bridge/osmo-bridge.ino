@@ -20,9 +20,21 @@
 //   WAKE <id-hex> [ms] [public|random]                 WAKE_DONE | ERR wake ...
 //                                      LOG <text>, ERR <text>, READY (at boot)
 
+// Without a USB host, on a battery or power bank, it offers one Bluetooth
+// service instead: the phone writes the camera's address to it, and it sends the
+// wake advertisement. Any USB command turns that service off until a restart.
+
 #include <NimBLEDevice.h>
 
-static const char* FW_VERSION = "4";
+static const char* FW_VERSION = "5";
+static const char* RELAY_NAME = "OsmoWake";
+static const NimBLEUUID RELAY_SERVICE("6f736d6f-0001-4b57-8a11-0c3a5e1b7d20");
+static const NimBLEUUID RELAY_WAKE("6f736d6f-0002-4b57-8a11-0c3a5e1b7d20");
+#if CONFIG_IDF_TARGET_ESP32C3
+static const int LED_PIN = 8;      // blue LED on a C3 SuperMini, lit when low
+#else
+static const int LED_PIN = -1;
+#endif
 static const NimBLEUUID SERVICE_UUID("fff0");
 static const NimBLEUUID NOTIFY_UUID("fff4");
 static const NimBLEUUID WRITE_UUID("fff5");
@@ -35,6 +47,12 @@ static volatile bool scanning = false;
 static volatile bool advertising = false;
 static volatile uint16_t incomingHandle = BLE_HS_CONN_HANDLE_NONE;  // camera connecting to our wake advert
 
+static QueueHandle_t wakeQueue;    // camera addresses written by the phone, for loop()
+static NimBLEServer* server = nullptr;
+static NimBLEAdvertisementData relayData;
+static bool usbHost = false;       // a USB command came in: act as the USB relay only
+
+struct WakeRequest { char id[13]; };
 struct RxChunk { uint16_t len; uint8_t data[512]; };
 struct Event { char text[160]; };
 
@@ -163,6 +181,7 @@ static void doWake(const String& idHex, uint32_t ms, uint8_t ownType) {
   uint8_t id[6];
   if (hexToBytes(idHex, id, 6) != 6) { Serial.println("ERR wake id must be 12 hex chars"); return; }
   if (scanning) { NimBLEDevice::getScan()->stop(); scanning = false; }
+  NimBLEDevice::getAdvertising()->stop();
   uint8_t adv[11] = { 0x0A, 0xFF, 'W', 'K', 'P' };
   for (int i = 0; i < 6; i++) adv[5 + i] = id[5 - i];
   int rc = ble_gap_adv_set_data(adv, sizeof(adv));
@@ -184,11 +203,49 @@ static void doWake(const String& idHex, uint32_t ms, uint8_t ownType) {
   Serial.println("WAKE_DONE");
 }
 
+// ---------- wireless relay ----------
+
+class RelayCb : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
+    NimBLEAttValue v = c->getValue();
+    if (v.length() != 6) return;
+    WakeRequest r;
+    for (int i = 0; i < 6; i++) sprintf(r.id + i * 2, "%02x", v.data()[i]);
+    xQueueSend(wakeQueue, &r, 0);
+  }
+};
+static RelayCb relayCb;
+
+static void led(bool on) { if (LED_PIN >= 0) digitalWrite(LED_PIN, on ? LOW : HIGH); }
+
+static void relayLoop() {
+  WakeRequest r;
+  if (xQueueReceive(wakeQueue, &r, 0) == pdTRUE) {
+    led(true);
+    // Let the phone hang up first, so the radio has only one thing to do.
+    uint32_t until = millis() + 1500;
+    while (server->getConnectedCount() > 0 && millis() < until) delay(20);
+    doWake(r.id, 4000, BLE_OWN_ADDR_PUBLIC);
+    led(false);
+    return;
+  }
+  static uint32_t last = 0;
+  if (usbHost || millis() - last < 500) return;
+  last = millis();
+  NimBLEAdvertising* a = NimBLEDevice::getAdvertising();
+  if (!a->isAdvertising() && server->getConnectedCount() == 0) {
+    // The wake advertisement has overwritten the data, so set it again.
+    a->setAdvertisementData(relayData);
+    a->start();
+  }
+}
+
 // ---------- command loop ----------
 
 static void handle(String line) {
   line.trim();
   if (line.isEmpty()) return;
+  if (!usbHost) { usbHost = true; NimBLEDevice::getAdvertising()->stop(); }
   int sp = line.indexOf(' ');
   String cmd = sp < 0 ? line : line.substring(0, sp);
   String rest = sp < 0 ? String() : line.substring(sp + 1);
@@ -237,15 +294,25 @@ static void handle(String line) {
 }
 
 void setup() {
+  if (LED_PIN >= 0) { pinMode(LED_PIN, OUTPUT); led(false); }
   Serial.begin(115200);
   Serial.setTimeout(10);
   rxQueue = xQueueCreate(16, sizeof(RxChunk));
   eventQueue = xQueueCreate(32, sizeof(Event));
+  wakeQueue = xQueueCreate(2, sizeof(WakeRequest));
   NimBLEDevice::init("osmo-bridge");
   NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_PUBLIC);
   NimBLEDevice::setMTU(247);
   // Registers the GAP/GATT services; DJI cameras discover them on the remote.
-  NimBLEDevice::createServer();
+  server = NimBLEDevice::createServer();
+  server->advertiseOnDisconnect(false);  // relayLoop() decides
+  NimBLEService* relay = server->createService(RELAY_SERVICE);
+  relay->createCharacteristic(RELAY_WAKE, NIMBLE_PROPERTY::WRITE)->setCallbacks(&relayCb);
+  relayData.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
+  relayData.addServiceUUID(RELAY_SERVICE);
+  relayData.setName(RELAY_NAME);
+  NimBLEDevice::getAdvertising()->setMinInterval(320);  // 200 ms
+  NimBLEDevice::getAdvertising()->setMaxInterval(480);  // 300 ms
   NimBLEScan* s = NimBLEDevice::getScan();
   s->setScanCallbacks(&scanCb, false);
   s->setActiveScan(true);
@@ -269,5 +336,6 @@ void loop() {
   }
   Event e;
   while (xQueueReceive(eventQueue, &e, 0) == pdTRUE) Serial.println(e.text);
+  relayLoop();
   delay(2);
 }

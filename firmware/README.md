@@ -93,6 +93,17 @@ this line; without it, the app shows "No osmo-bridge firmware answered on USB".
 Waking needs camera firmware **01.04.08.10 or later** (Settings > About on the
 camera). On 01.02.03.40 nothing wakes the camera.
 
+## On a battery
+
+Powered without a USB host, the board offers a Bluetooth service of its own
+(`OsmoWake`). When you tap **Wake** the app looks for it, hands over the camera's
+address, and the board broadcasts for four seconds. On a C3 SuperMini the blue
+LED is lit meanwhile. The first USB command turns this off until the next
+restart, so the USB route works as before.
+
+Many power banks switch off when so little current is drawn. Use one with a
+low-current mode, or one that also powers something else.
+
 ## Serial protocol
 
 115200 baud, one command per line, binary as lowercase hex. The ESP32 handles

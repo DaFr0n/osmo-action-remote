@@ -147,11 +147,14 @@ class CameraConnectionTest {
         val used = mutableListOf<String>()
         fun waker(name: String) = object : CameraWaker { override suspend fun wake(device: CameraDevice) { used += name } }
         var pluggedIn = false
-        val waker = RelayFirstWaker({ pluggedIn }, waker("relay"), waker("phone"))
+        var inRange = false
+        val waker = RelayFirstWaker({ pluggedIn }, waker("usb"), { if (inRange) used += "battery"; inRange }, waker("phone"))
+        waker.wake(device)
+        inRange = true
         waker.wake(device)
         pluggedIn = true
         waker.wake(device)
-        assertEquals(listOf("phone", "relay"), used)
+        assertEquals(listOf("phone", "battery", "usb"), used)
     }
 
     @Test fun wakeIsANoOpWhenAwake() = runTest {

@@ -112,7 +112,8 @@ feature behaves the same on both routes.
    [esptool-js](https://espressif.github.io/esptool-js/) web flasher, an
    Android flasher app over USB OTG, or `esptool`. The app links to the
    download and the instructions from the Connect screen.
-3. **Plug it into the phone**. With **Phone Bluetooth** on the Connect screen
+3. **Power it from a battery or power bank**, or plug it into the phone. On a
+   battery the app reaches it over Bluetooth and uses it for Wake. With **Phone Bluetooth** on the Connect screen
    the app uses it for Wake only, which keeps presets working. Choose **ESP32 on
    USB** to send everything through it, and pair once on the camera.
 4. **Update the camera firmware** to 01.04.08.10 or later if it is older

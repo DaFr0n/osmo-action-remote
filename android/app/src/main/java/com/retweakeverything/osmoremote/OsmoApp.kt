@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import com.retweakeverything.osmoremote.core.bridge.BridgeWaker
 import com.retweakeverything.osmoremote.core.RelayFirstWaker
+import com.retweakeverything.osmoremote.ble.WirelessRelay
 import com.retweakeverything.osmoremote.ble.BleCameraScanner
 import com.retweakeverything.osmoremote.ble.BleCameraWaker
 import com.retweakeverything.osmoremote.ble.PhoneRoute
@@ -57,7 +58,7 @@ class AppContainer(app: Application) {
     val routes = RouteSelector(
         options = listOf(
             RouteOption(
-                PhoneRoute(app, logger, BleCameraScanner(app, logger), RelayFirstWaker({ usb.findDriver() != null }, BridgeWaker(bridge), BleCameraWaker(app, logger)), PhoneWifi(app, logger)),
+                PhoneRoute(app, logger, BleCameraScanner(app, logger), RelayFirstWaker({ usb.findDriver() != null }, BridgeWaker(bridge), WirelessRelay(app, logger)::wake, BleCameraWaker(app, logger)), PhoneWifi(app, logger)),
                 label = "Phone Bluetooth",
                 description = "The phone talks to the camera directly.",
                 needsPhoneBluetooth = true,

@@ -6,16 +6,24 @@ interface CameraWaker {
 }
 
 /**
- * Wakes with [relay] when it is plugged in, otherwise with [phone]. The camera
- * ignores a phone's broadcast, so an ESP32 on USB helps out for just this while
+ * Wakes with [relay] when it is plugged in, then with a relay on a battery
+ * ([wireless] returns false when there is none), and otherwise with [phone]. The
+ * camera ignores a phone's broadcast, so an ESP32 helps out for just this while
  * everything else stays on the phone's own Bluetooth.
  */
 class RelayFirstWaker(
     private val relayPluggedIn: () -> Boolean,
     private val relay: CameraWaker,
+    private val wireless: suspend (CameraDevice) -> Boolean,
     private val phone: CameraWaker,
 ) : CameraWaker {
-    override suspend fun wake(device: CameraDevice) = (if (relayPluggedIn()) relay else phone).wake(device)
+    override suspend fun wake(device: CameraDevice) {
+        when {
+            relayPluggedIn() -> relay.wake(device)
+            wireless(device) -> Unit
+            else -> phone.wake(device)
+        }
+    }
 }
 
 /**
