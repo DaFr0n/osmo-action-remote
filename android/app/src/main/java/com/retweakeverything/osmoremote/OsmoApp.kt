@@ -2,9 +2,7 @@ package com.retweakeverything.osmoremote
 
 import android.app.Application
 import android.util.Log
-import com.retweakeverything.osmoremote.core.bridge.BridgeWaker
-import com.retweakeverything.osmoremote.core.RelayFirstWaker
-import com.retweakeverything.osmoremote.ble.WirelessRelay
+import com.retweakeverything.osmoremote.ble.BleSerialLink
 import com.retweakeverything.osmoremote.ble.BleCameraScanner
 import com.retweakeverything.osmoremote.ble.BleCameraWaker
 import com.retweakeverything.osmoremote.ble.PhoneRoute
@@ -55,10 +53,18 @@ class AppContainer(app: Application) {
     val bluetooth = BluetoothStateMonitor(app)
     private val usb = UsbSerialLink(app, logger)
     private val bridge = BridgeClient(usb, scope, logger)
+    private val air = BleSerialLink(app, logger)
+    private val airBridge = BridgeClient(air, scope, logger)
     val routes = RouteSelector(
         options = listOf(
             RouteOption(
-                PhoneRoute(app, logger, BleCameraScanner(app, logger), RelayFirstWaker({ usb.findDriver() != null }, BridgeWaker(bridge), WirelessRelay(app, logger)::wake, BleCameraWaker(app, logger)), PhoneWifi(app, logger)),
+                PhoneRoute(app, logger, BleCameraScanner(app, logger), BleCameraWaker(app, logger), PhoneWifi(app, logger)) {
+                    when {
+                        usb.findDriver() != null -> BridgeRoute(bridge)
+                        air.find() -> BridgeRoute(airBridge)
+                        else -> null
+                    }
+                },
                 label = "Phone Bluetooth",
                 description = "The phone talks to the camera directly.",
                 needsPhoneBluetooth = true,
@@ -72,7 +78,8 @@ class AppContainer(app: Application) {
         ),
         settings = settings,
     )
-    val pairingStore = RoutePairingStore(PrefsPairingStore(app)) { routes.current.value.route }
+    private val pairings = PrefsPairingStore(app)
+    val pairingStore = RoutePairingStore(pairings) { routes.current.value.route }
     val scanner = routes.scanner
     val connection = CameraConnectionManager(
         route = { routes.current.value.route },
@@ -80,6 +87,7 @@ class AppContainer(app: Application) {
         scope = scope,
         logger = logger,
         appIdentity = { settings.appIdentity },
+        helperPairings = { helper -> RoutePairingStore(pairings) { helper } },
     ).also { it.autoReconnect = settings.autoReconnect }
     /** Workflows run off the main thread so a long or tight loop can never freeze the UI. */
     private val workflowScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

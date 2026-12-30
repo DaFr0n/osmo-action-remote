@@ -135,7 +135,7 @@ class BridgeTest {
             client.open()
             fail("expected TransportException")
         } catch (e: TransportException) {
-            assertEquals("No osmo-bridge firmware answered on USB", e.message)
+            assertEquals("No osmo-bridge firmware answered", e.message)
         }
     }
 
@@ -147,6 +147,6 @@ class BridgeTest {
         assertEquals(LinkState.Connected, t.linkState.value)
         fw.unplug()
         val s = withTimeout(2_000) { t.linkState.first { it is LinkState.Failed } }
-        assertEquals(LinkState.Failed("USB bridge unplugged"), s)
+        assertEquals(LinkState.Failed("ESP32 disconnected"), s)
     }
 }

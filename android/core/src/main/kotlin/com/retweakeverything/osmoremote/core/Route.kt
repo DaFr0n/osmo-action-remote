@@ -6,27 +6,6 @@ interface CameraWaker {
 }
 
 /**
- * Wakes with [relay] when it is plugged in, then with a relay on a battery
- * ([wireless] returns false when there is none), and otherwise with [phone]. The
- * camera ignores a phone's broadcast, so an ESP32 helps out for just this while
- * everything else stays on the phone's own Bluetooth.
- */
-class RelayFirstWaker(
-    private val relayPluggedIn: () -> Boolean,
-    private val relay: CameraWaker,
-    private val wireless: suspend (CameraDevice) -> Boolean,
-    private val phone: CameraWaker,
-) : CameraWaker {
-    override suspend fun wake(device: CameraDevice) {
-        when {
-            relayPluggedIn() -> relay.wake(device)
-            wireless(device) -> Unit
-            else -> phone.wake(device)
-        }
-    }
-}
-
-/**
  * One way of reaching the camera. Every route speaks the same R SDK bytes and
  * sends the same wake payload; only the radio doing it differs (the phone's
  * Bluetooth, or an ESP32 relay on USB). The rest of the app never asks which
@@ -41,6 +20,16 @@ interface CameraRoute {
     /** The camera's Wi-Fi, for settings it does not accept over Bluetooth. Null when this route has none. */
     val network: CameraNetwork? get() = null
     fun newTransport(): CameraTransport
+
+    /**
+     * Another radio nearby that can wake the camera when this route cannot, or
+     * null. An Action 4 linked to the phone when it went to sleep ignores an
+     * ESP32's wake broadcast, so the helper has to be the one that puts it to sleep.
+     */
+    suspend fun helper(): CameraRoute? = null
+
+    /** Lets go of the relay hardware, if any, without touching its link to the camera. */
+    suspend fun release() = Unit
 }
 
 /**

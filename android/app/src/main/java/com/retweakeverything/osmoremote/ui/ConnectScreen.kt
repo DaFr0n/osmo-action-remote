@@ -63,7 +63,7 @@ fun ConnectScreen(
 
     Column(Modifier.fillMaxSize().padding(14.dp)) {
         Title("Connect")
-        RoutePicker(vm.routes, route, enabled = idle) { vm.selectRoute(it) }
+        RoutePicker(vm.routes, route) { vm.selectRoute(it) }
         when {
             route.needsPhoneBluetooth && !hasPermissions -> {
                 Subtitle("Bluetooth permission is needed to find and control your camera. Nothing else is accessed.")
@@ -109,12 +109,12 @@ fun ConnectScreen(
 
 /** Choose how commands reach the camera. Everything else in the app is the same for both. */
 @Composable
-private fun RoutePicker(options: List<RouteOption>, current: RouteOption, enabled: Boolean, onSelect: (String) -> Unit) {
+private fun RoutePicker(options: List<RouteOption>, current: RouteOption, onSelect: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { o ->
             val selected = o.route.id == current.route.id
             FilterChip(
-                selected = selected, enabled = enabled,
+                selected = selected,
                 onClick = { onSelect(o.route.id) },
                 label = { Text(o.label) },
                 leadingIcon = { Icon(if (o.needsPhoneBluetooth) Icons.Rounded.Bluetooth else Icons.Rounded.Usb, contentDescription = null, modifier = Modifier.size(18.dp)) },

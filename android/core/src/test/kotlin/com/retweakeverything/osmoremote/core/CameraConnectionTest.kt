@@ -143,18 +143,94 @@ class CameraConnectionTest {
         mgr.disconnect()
     }
 
-    @Test fun aPluggedInRelayDoesTheWaking() = runTest {
-        val used = mutableListOf<String>()
-        fun waker(name: String) = object : CameraWaker { override suspend fun wake(device: CameraDevice) { used += name } }
-        var pluggedIn = false
-        var inRange = false
-        val waker = RelayFirstWaker({ pluggedIn }, waker("usb"), { if (inRange) used += "battery"; inRange }, waker("phone"))
-        waker.wake(device)
-        inRange = true
-        waker.wake(device)
-        pluggedIn = true
-        waker.wake(device)
-        assertEquals(listOf("phone", "battery", "usb"), used)
+    /** As seen on an Action 4: it only wakes for the remote it was linked to when it went to sleep. */
+    private class Handover(scope: kotlinx.coroutines.CoroutineScope, var helperReaches: Boolean = true) {
+        val phone = FakeCameraTransport(scope)
+        val esp = FakeCameraTransport(scope)
+        val wakesHeard = mutableListOf<Boolean>()
+        val helper = FakeRoute(
+            { if (helperReaches) esp else object : CameraTransport by esp { override suspend fun connect(device: CameraDevice) = throw TransportException("connect failed") } },
+            wakes = {
+                val hears = esp.linkState.value is LinkState.Connected && phone.linkState.value !is LinkState.Connected
+                wakesHeard += hears
+                if (hears) { esp.hearWakeAdvert(); phone.sleeping = false }
+            },
+            id = "usb",
+        )
+        val route = FakeRoute({ phone }, id = "phone").also { it.helperRoute = helper }
+    }
+
+    @Test fun theHelperPutsTheCameraToSleepAndWakesIt() = runTest {
+        val h = Handover(backgroundScope)
+        val mgr = CameraConnectionManager({ h.route }, InMemoryPairingStore(), backgroundScope)
+        mgr.connect(device)
+        withTimeout(5_000) { mgr.ready.first { it } }
+        mgr.sleep()
+        assertTrue(h.esp.sleeping)
+        assertTrue(mgr.status.value!!.sleeping)
+        assertTrue(mgr.state.value is ConnectionState.Ready)
+        assertTrue("the ESP32 keeps the camera", h.esp.linkState.value is LinkState.Connected)
+        assertEquals(1, h.helper.releases)
+        try {
+            mgr.startRecording()
+            fail("commands must be refused while asleep")
+        } catch (e: CommandException) {
+            assertEquals("camera is asleep: wake it first", e.message)
+        }
+        mgr.wake()
+        assertEquals(listOf(true), h.wakesHeard)
+        assertEquals(false, mgr.status.value!!.sleeping)
+        mgr.startRecording()
+        assertTrue(h.phone.capturing)
+        mgr.disconnect()
+    }
+
+    @Test fun theHelperTakesOverACameraThatSleptWithThePhone() = runTest {
+        val h = Handover(backgroundScope)
+        h.route.helperRoute = null
+        val mgr = CameraConnectionManager({ h.route }, InMemoryPairingStore(), backgroundScope)
+        mgr.connect(device)
+        withTimeout(5_000) { mgr.ready.first { it } }
+        mgr.sleep()
+        withTimeout(2_000) { mgr.status.first { it?.sleeping == true } }
+        h.route.helperRoute = h.helper
+        mgr.wake()
+        assertEquals(listOf(true), h.wakesHeard)
+        assertEquals(false, mgr.status.value!!.sleeping)
+        mgr.disconnect()
+    }
+
+    @Test fun aFailedHandoverLeavesTheCameraAwakeAndConnected() = runTest {
+        val h = Handover(backgroundScope, helperReaches = false)
+        val mgr = CameraConnectionManager({ h.route }, InMemoryPairingStore(), backgroundScope)
+        mgr.connect(device)
+        withTimeout(5_000) { mgr.ready.first { it } }
+        try {
+            mgr.sleep()
+            fail("expected CommandException")
+        } catch (e: CommandException) {
+            assertTrue(e.message!!.contains("connect failed"))
+        }
+        withTimeout(10_000) { mgr.state.first { it is ConnectionState.Ready } }
+        assertEquals(false, h.phone.sleeping)
+        mgr.startRecording()
+        mgr.disconnect()
+    }
+
+    @Test fun aLostHelperIsReported() = runTest {
+        val h = Handover(backgroundScope)
+        val mgr = CameraConnectionManager({ h.route }, InMemoryPairingStore(), backgroundScope)
+        mgr.connect(device)
+        withTimeout(5_000) { mgr.ready.first { it } }
+        mgr.sleep()
+        h.route.helperRoute = null
+        try {
+            mgr.wake()
+            fail("expected CommandException")
+        } catch (e: CommandException) {
+            assertTrue(e.message!!.startsWith("ESP32 not found"))
+        }
+        mgr.disconnect()
     }
 
     @Test fun wakeIsANoOpWhenAwake() = runTest {

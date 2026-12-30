@@ -74,6 +74,8 @@ class CameraConnectionManager(
     private val linkSettleMs: Long = 5_000,
     /** 32 characters, kept per install: the camera remembers it as the approved app. */
     private val appIdentity: () -> String = { "00000000000000000000000000000000" },
+    /** The camera sees a helper as a remote of its own, with its own pairing. */
+    private val helperPairings: (CameraRoute) -> PairingStore = { pairingStore },
 ) : CameraActions {
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     val state: StateFlow<ConnectionState> = _state
@@ -91,11 +93,14 @@ class CameraConnectionManager(
 
     /** True while the R SDK link is down on purpose, to be restored afterwards. */
     private var restoreAfterAppLink = false
+    /** The camera sleeps in the care of a helper; there is no link of our own. */
+    private var parked = false
     private var sessionScope: CoroutineScope? = null
     private var transport: CameraTransport? = null
 
     fun connect(device: CameraDevice) {
         restoreAfterAppLink = false
+        parked = false
         val previous = job
         job = scope.launch {
             previous?.cancelAndJoin()
@@ -105,6 +110,7 @@ class CameraConnectionManager(
 
     suspend fun disconnect() {
         restoreAfterAppLink = false
+        parked = false
         job?.cancelAndJoin()
         job = null
         teardown()
@@ -197,8 +203,10 @@ class CameraConnectionManager(
 
     // ---- CameraActions ---------------------------------------------------
 
-    private fun requireSession(): CameraSession =
-        session?.takeIf { _state.value is ConnectionState.Ready } ?: throw CameraUnavailableException()
+    private fun requireSession(): CameraSession {
+        if (parked) throw CommandException("camera is asleep: wake it first")
+        return session?.takeIf { _state.value is ConnectionState.Ready } ?: throw CameraUnavailableException()
+    }
 
     private fun requireAwake(): CameraSession {
         val s = requireSession()
@@ -700,16 +708,131 @@ class CameraConnectionManager(
 
     override suspend fun sleep() {
         val s = requireSession()
-        s.sendOptional(Commands.powerMode(s.next(), sleep = true), timeoutMs = 2_000)
+        val ready = _state.value as ConnectionState.Ready
+        val helper = findHelper()
+        if (helper == null) {
+            s.sendOptional(Commands.powerMode(s.next(), sleep = true), timeoutMs = 2_000)
+            return
+        }
+        logger.log("sleep: handing the camera to the ESP32")
+        leaveOwnLink(ready.device)
+        val before = _status.value
+        var asleep: CameraStatus? = null
+        var problem = "it did not go to sleep"
+        try {
+            asleep = viaHelper(helper, ready.device) { h ->
+                withTimeoutOrNull(HELPER_STATUS_MS) { h.status.first { it != null } }
+                val reply = h.sendOptional(Commands.powerMode(h.next(), sleep = true), timeoutMs = 2_000)
+                val seen = withTimeoutOrNull(HELPER_STATUS_MS) { h.status.first { it?.sleeping == true } }
+                seen ?: (h.status.value ?: before)?.copy(sleeping = true)?.takeIf { reply != null && Commands.returnCode(reply) == 0 }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            problem = e.message ?: "unknown error"
+        } finally {
+            withContext(NonCancellable) {
+                if (asleep == null) runCatching { helper.newTransport().disconnect() }
+                runCatching { helper.release() }
+                if (asleep == null && restoreAfterAppLink) connect(ready.device)
+            }
+        }
+        if (asleep == null) {
+            logger.log("sleep: handover failed: $problem")
+            throw CommandException("the ESP32 could not take over the camera ($problem)")
+        }
+        if (!restoreAfterAppLink) return // disconnected meanwhile
+        restoreAfterAppLink = false
+        logger.log("sleep: the ESP32 holds the sleeping camera")
+        parked = true
+        _status.value = asleep
+        _state.value = ready
     }
 
     override suspend fun wake() {
         val device = _state.value.device ?: throw CameraUnavailableException()
         if (_state.value is ConnectionState.Ready && status.value?.sleeping == false) return
-        route().waker.wake(device)
+        val helper = findHelper()
+        if (helper != null) {
+            wakeWith(helper, device)
+        } else if (parked) {
+            // Our own link comes back once the user presses the power button.
+            connect(device)
+            throw CommandException("ESP32 not found. Check that it has power, or press the camera's power button")
+        } else {
+            route().waker.wake(device)
+        }
         // The camera answers on the same link (or after a reconnect) with an awake status push.
-        withTimeoutOrNull(wakeConfirmMs) { status.first { it != null && !it.sleeping } }
+        withTimeoutOrNull(if (helper != null) wakeConfirmMs + RECONNECT_MS else wakeConfirmMs) { status.first { it != null && !it.sleeping } }
             ?: throw CommandException("camera did not wake up")
+    }
+
+    private suspend fun findHelper(): CameraRoute? = try {
+        route().helper()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        logger.log("no helper: ${e.message}")
+        null
+    }
+
+    /** Closes our link on purpose; [restoreAfterAppLink] tells whether to open it again. */
+    private suspend fun leaveOwnLink(device: CameraDevice) {
+        job?.cancelAndJoin()
+        job = null
+        parked = false
+        restoreAfterAppLink = true
+        _state.value = ConnectionState.Connecting(device)
+    }
+
+    private suspend fun wakeWith(helper: CameraRoute, device: CameraDevice) {
+        val held = parked
+        leaveOwnLink(device)
+        try {
+            if (!held) {
+                // It went to sleep linked to the phone. Take that link over, else the broadcast is ignored.
+                logger.log("wake: the ESP32 takes over the camera first")
+                delay(linkSettleMs)
+                try {
+                    viaHelper(helper, device) { }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.log("wake: takeover failed (${e.message}), broadcasting anyway")
+                }
+            }
+            helper.waker.wake(device)
+            helper.newTransport().disconnect()
+        } finally {
+            withContext(NonCancellable) {
+                runCatching { helper.release() }
+                if (restoreAfterAppLink) connect(device)
+            }
+        }
+    }
+
+    /** Runs [block] on a session through [helper], and leaves the helper's link to the camera up. */
+    private suspend fun <T> viaHelper(helper: CameraRoute, device: CameraDevice, block: suspend (CameraSession) -> T): T {
+        val pairings = helperPairings(helper)
+        val t = helper.newTransport()
+        t.connect(device)
+        val sScope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
+        val s = CameraSession(t, sScope, timeouts, logger)
+        try {
+            s.start()
+            val firstPairing = !pairings.isPaired(device.address)
+            val code = codeGenerator()
+            s.handshake(firstPairing, code) { _state.value = ConnectionState.AwaitingConfirmation(device, code) }
+            _state.value = ConnectionState.Connecting(device)
+            if (firstPairing) {
+                pairings.markPaired(device)
+                pairingStore.markPaired(device) // stays the last used camera
+            }
+            return block(s)
+        } finally {
+            s.close()
+            sScope.cancel()
+        }
     }
 
     /** Best effort: waits for the status push to reflect a change, never throws. */
@@ -727,6 +850,8 @@ class CameraConnectionManager(
         const val PHOTO_FINISH_MS = 45_000L
         const val CLOCK_TOLERANCE_S = 5L
         const val RESTORE_MS = 40_000L
+        const val HELPER_STATUS_MS = 3_000L
+        const val RECONNECT_MS = 15_000L
         const val LAST_PARAM = 0x60
         val READABLE = listOf(
             "cam_image_effect", "cam_expo_param", "shutter_param", "cam_video_param_v2", "cam_lapse_param", "cam_photo_param_new",

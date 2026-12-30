@@ -15,12 +15,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
 
-/** Camera reached through an ESP32 running firmware/osmo-bridge on USB. */
+/** Camera reached through an ESP32 running firmware/osmo-bridge, on USB or over Bluetooth. */
 class BridgeRoute(private val client: BridgeClient) : CameraRoute {
     override val id: String = "usb"
     override val scanner: CameraScanner = BridgeScanner(client)
     override val waker: CameraWaker = BridgeWaker(client)
     override fun newTransport(): CameraTransport = BridgeTransport(client)
+    override suspend fun release() = client.close()
 }
 
 class BridgeTransport(private val client: BridgeClient) : CameraTransport {

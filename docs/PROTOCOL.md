@@ -208,6 +208,13 @@ will not wake the camera.
 
 Related discussion: [DJI issue #24](https://github.com/dji-sdk/Osmo-GPS-Controller-Demo/issues/24).
 
+### Which remote the camera listens to
+
+Action 4, ESP32-C3, public address, identical adverts: it woke both times while
+linked to the ESP32, and ignored all four adverts while linked to the phone. Whether
+the open phone link or the identity of the last remote decides is not known. The
+app avoids both: the ESP32 connects, puts the camera to sleep and stays linked.
+
 ### Not a wake method
 
 - `0x00/0x1A` with `00` over the link while asleep: no reply.

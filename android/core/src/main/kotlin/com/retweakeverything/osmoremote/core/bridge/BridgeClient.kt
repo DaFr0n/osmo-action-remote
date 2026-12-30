@@ -19,8 +19,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * A byte pipe to the ESP32 (USB serial). The app module implements it with
- * Android's USB host API; tests use a fake.
+ * A byte pipe to the ESP32. The app module implements it with Android's USB
+ * host API and with Bluetooth; tests use a fake.
  */
 interface SerialLink {
     /** Opens the port. Throws [TransportException] when no bridge is plugged in or permission is refused. */
@@ -75,7 +75,7 @@ class BridgeClient(
         reader = scope.launch {
             launch {
                 link.isOpen.first { !it }
-                if (_camera.value !is LinkState.Disconnected) _camera.value = LinkState.Failed("USB bridge unplugged")
+                if (_camera.value !is LinkState.Disconnected) _camera.value = LinkState.Failed("ESP32 disconnected")
             }
             link.incoming.collect { chunk ->
                 for (b in chunk) {
@@ -94,7 +94,7 @@ class BridgeClient(
         }
         if (hello == null) {
             close()
-            throw TransportException("No osmo-bridge firmware answered on USB")
+            throw TransportException("No osmo-bridge firmware answered")
         }
         banner = hello.removePrefix("HELLO ").trim()
         logger.log("bridge: $banner")

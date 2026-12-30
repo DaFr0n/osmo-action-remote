@@ -82,7 +82,7 @@ fun RemoteScreen(vm: MainViewModel, onGoConnect: () -> Unit) {
             Spacer(Modifier.height(12.dp))
         }
         if (asleep) {
-            Notice(Icons.Rounded.Bedtime, "Camera is asleep", "Press the camera's power button. Waking from the app normally needs an ESP32 on USB.")
+            Notice(Icons.Rounded.Bedtime, "Camera is asleep", "Wake it with an ESP32 nearby, or press the camera's power button.")
             PrimaryButton(if (busy == "Waking") "Waking…" else "Wake camera", enabled = busy == null) { vm.wakeCamera() }
             Spacer(Modifier.height(12.dp))
         }

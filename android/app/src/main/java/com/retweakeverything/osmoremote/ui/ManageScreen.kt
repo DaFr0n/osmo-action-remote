@@ -99,7 +99,7 @@ fun ManageScreen(vm: MainViewModel, onShowLog: () -> Unit, onClose: () -> Unit) 
         SectionLabel("Power")
         Text(
             "Wake uses DJI's wake broadcast, which the camera only accepts from a fixed (public) Bluetooth address. " +
-                "An ESP32 has one, a phone does not: keep one with the osmo-bridge firmware nearby, on a battery or plugged into this phone, and Wake uses it. Turn on Wake Up Camera on the camera, under Settings > Bluetooth Remote Controller. Needs camera firmware 01.04.08.10 or later.",
+                "An ESP32 has one, a phone does not: keep one with the osmo-bridge firmware nearby, on a battery or plugged into this phone, and Sleep hands the camera over to it so that Wake works. The camera asks you to accept the ESP32 the first time. Turn on Wake Up Camera on the camera, under Settings > Bluetooth Remote Controller. Needs camera firmware 01.04.08.10 or later.",
             color = Palette.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 10.dp),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -124,7 +124,7 @@ fun ManageScreen(vm: MainViewModel, onShowLog: () -> Unit, onClose: () -> Unit) 
         title = { Text("Put the camera to sleep?") },
         text = {
             Text(
-                if (route.needsPhoneBluetooth) "This phone most likely cannot wake it again. You will need to press the camera's power button."
+                if (route.needsPhoneBluetooth) "With an ESP32 nearby the app can wake it again; handing over takes a few seconds. Without one, press the camera's power button to wake it."
                 else "If waking from this app does not work on your setup, press the camera's power button.",
             )
         },

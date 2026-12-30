@@ -436,4 +436,8 @@ class FakeRoute(
         override suspend fun wake(device: CameraDevice) { wakeCalls++; wakes(device) }
     }
     override fun newTransport(): CameraTransport = transport()
+    var helperRoute: CameraRoute? = null
+    var releases = 0
+    override suspend fun helper(): CameraRoute? = helperRoute
+    override suspend fun release() { releases++ }
 }

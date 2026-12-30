@@ -15,7 +15,9 @@ class PhoneRoute(
     override val scanner: CameraScanner,
     override val waker: CameraWaker,
     override val network: CameraNetwork,
+    private val findHelper: suspend () -> CameraRoute?,
 ) : CameraRoute {
     override val id: String = "phone"
     override fun newTransport(): CameraTransport = BleCameraTransport(context, logger)
+    override suspend fun helper(): CameraRoute? = findHelper()
 }

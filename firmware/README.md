@@ -96,10 +96,17 @@ camera). On 01.02.03.40 nothing wakes the camera.
 ## On a battery
 
 Powered without a USB host, the board offers a Bluetooth service of its own
-(`CamWake`). When you tap **Wake** the app looks for it, hands over the camera's
-address, and the board broadcasts for four seconds. On a C3 SuperMini the blue
-LED is lit meanwhile. The first USB command turns this off until the next
-restart, so the USB route works as before.
+(`CamWake`) that takes the same commands as USB. The app keeps using the phone's
+Bluetooth and needs the board only to sleep and wake the camera:
+
+- **Sleep**: the app lets go of the camera, the board connects to it, sends the
+  sleep command and keeps the link. An Action 4 ignored the wake broadcast while
+  it was linked to the phone. The camera asks you to accept the board once.
+- **Wake**: the board broadcasts, then lets go so the phone can reconnect.
+
+On a C3 SuperMini the blue LED blinks every three seconds while the board waits
+for the phone, and stays lit while the phone is connected to it or it broadcasts.
+USB commands turn the Bluetooth service off until USB has been idle for a minute.
 
 Many power banks switch off when so little current is drawn. Use one with a
 low-current mode, or one that also powers something else.
