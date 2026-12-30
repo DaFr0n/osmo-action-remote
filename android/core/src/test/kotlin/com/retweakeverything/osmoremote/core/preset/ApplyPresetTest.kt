@@ -18,7 +18,7 @@ import org.junit.Test
 
 class ApplyPresetTest {
     private suspend fun TestScope.connect(fake: FakeCameraTransport): CameraConnectionManager {
-        val mgr = CameraConnectionManager({ FakeRoute({ fake }) }, InMemoryPairingStore(), backgroundScope)
+        val mgr = CameraConnectionManager({ FakeRoute({ fake }) }, InMemoryPairingStore(), backgroundScope, linkSettleMs = 200)
         mgr.connect(CameraDevice("AA:BB:CC:DD:EE:FF", "OsmoAction4"))
         withTimeout(5_000) { mgr.ready.first { it } }
         withTimeout(2_000) { mgr.status.first { it != null } }

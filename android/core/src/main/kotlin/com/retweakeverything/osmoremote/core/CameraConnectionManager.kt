@@ -58,6 +58,12 @@ class CameraConnectionManager(
     private val wakeConfirmMs: Long = 10_000,
     /** How long to keep retrying a command the camera refuses because it is busy. */
     private val busyRetryMs: Long = 6_000,
+    /**
+     * Pause between closing one link and opening the next. Android keeps a closed
+     * connection alive for a few seconds and would hand it straight back; on an
+     * Action 4, 2 s was too short and 5 s worked.
+     */
+    private val linkSettleMs: Long = 5_000,
     /** 32 characters, kept per install: the camera remembers it as the approved app. */
     private val appIdentity: () -> String = { "00000000000000000000000000000000" },
 ) : CameraActions {
@@ -321,7 +327,7 @@ class CameraConnectionManager(
             withContext(NonCancellable) {
                 linkScope.cancel()
                 link?.let { runCatching { it.disconnect() } }
-                delay(LINK_SETTLE_MS)
+                delay(linkSettleMs)
                 if (restoreAfterAppLink) {
                     _status.value = null
                     connect(device)
@@ -333,16 +339,17 @@ class CameraConnectionManager(
 
     /** The camera can refuse the first attempt while it is still closing the previous link. */
     private suspend fun openAppLink(device: CameraDevice): CameraTransport {
-        delay(LINK_SETTLE_MS)
+        delay(linkSettleMs)
         val first = route().newTransport()
         try {
             first.connectAppProtocol(device)
             return first
-        } catch (e: TransportException) {
-            logger.log("settings link failed (${e.message}), trying once more")
+        } catch (e: Exception) {
             runCatching { first.disconnect() }
+            if (e !is TransportException) throw e
+            logger.log("settings link failed (${e.message}), trying once more")
         }
-        delay(2 * LINK_SETTLE_MS)
+        delay(linkSettleMs)
         return route().newTransport().also { it.connectAppProtocol(device) }
     }
 
@@ -409,9 +416,7 @@ class CameraConnectionManager(
         const val MAX_COUNTDOWN_MS = 15_000L
         /** The longest exposure is 30 s; allow time to save it. */
         const val PHOTO_FINISH_MS = 45_000L
-        /** Time for the camera to notice a closed link and accept a new one. */
-        const val LINK_SETTLE_MS = 1_000L
-        const val RESTORE_MS = 25_000L
+        const val RESTORE_MS = 40_000L
         const val SLOT_SAVE = 0
         const val SLOT_LOAD = 3
         const val MAX_QS_STEPS = 16
