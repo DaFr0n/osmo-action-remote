@@ -169,6 +169,7 @@ class ApplyPresetTest {
         fun deleted() = fake.dumlReceived.filter { it.cmdId == 0x8E && it.payload[2].toInt() == 0x2F && it.payload[6].toInt() == 2 }.map { it.payload[5].toInt() }
         assertEquals(emptyList<Int>(), deleted())
 
+        fake.modeBusy = 2 // a busy camera must not lead to deleting good slots
         val same = mgr.storeAll(DefaultPresets.all) {}
         assertEquals(emptyList<Int>(), deleted())
         assertTrue(same.all { (_, r) -> r.all { it.ok } })
@@ -180,6 +181,18 @@ class ApplyPresetTest {
         val results = mgr.storeAll(changed) {}
         assertEquals(listOf(2, 4, 5), deleted())
         assertEquals(emptyList<String>(), results.flatMap { (p, r) -> r.filterNot { it.ok }.map { "${p.name}: ${it.name} ${it.detail}" } })
+        mgr.disconnect()
+    }
+
+    @Test fun theOverwriteTestTellsWhatHappened() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        assertTrue(mgr.tryOverwrite(5) {}.startsWith("C5 does not hold"))
+        mgr.storeAll(DefaultPresets.all) {}
+        fake.overwriteWorks = false
+        assertTrue(mgr.tryOverwrite(5) {}.startsWith("It does not overwrite"))
+        fake.overwriteWorks = true
+        assertTrue(mgr.tryOverwrite(5) {}.startsWith("It works"))
         mgr.disconnect()
     }
 

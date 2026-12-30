@@ -205,6 +205,8 @@ class FakeCameraTransport(
     /** The unproven fear: a change made while a slot is in use ends up in that slot. */
     var changesReachTheSlotInUse = false
     var modeOverWifi = true
+    var modeBusy = 0
+    var overwriteWorks = true
 
     private fun answerDuml(f: DumlFrame, emit: (ByteArray) -> Unit) {
         val isSetting = f.cmdSet == 0x02 && f.cmdId != 0xE1 && !(f.cmdId == 0x8E && f.payload[2].toInt() == 0x2F)
@@ -243,6 +245,7 @@ class FakeCameraTransport(
             f.cmdId == 0x39 -> answer(0, sharpness)
             f.cmdId == 0x45 -> answer(0, denoise)
             f.cmdId == 0x54 -> { if (clockWorks) clock = f.payload.copyOf(7); answer(0) }
+            f.cmdId == 0xE1 && modeBusy-- > 0 -> answer(0xE1) // seen on an Action 4
             f.cmdId == 0xE1 -> if (modeOverWifi) { modeCode = b[0]; customMode = 0; answer(0) } else answer(0xE0)
             f.cmdId == 0x55 -> emit(f.reply(byteArrayOf(0) + clock + byteArrayOf(0, 0)).encode())
             f.cmdId == 0x8E -> {
@@ -251,6 +254,11 @@ class FakeCameraTransport(
                 when {
                     b[0] == 1 && pid == 0x2F -> {
                         if (b[6] == 0 && b[5] in savedSlots) return answer(0xE4) // seen on an Action 4
+                        if (b[6] == 1) {
+                            if (!overwriteWorks) return answer(0xE3)
+                            slotContents[b[5]] = slotContents.getValue(b[5]).copy(mode = modeCode)
+                            emit(slotList())
+                        }
                         if (b[6] == 2) { savedSlots -= b[5]; slotContents -= b[5] }
                         if (b[6] == 0) {
                             slotContents[b[5]] = Contents(params.toMap(), if (slotsForgetSharpness) 0 else sharpness, denoise, ev, auto, kelvin, modeCode, listOf(resolution, fps, interval, duration, iso, shutter))

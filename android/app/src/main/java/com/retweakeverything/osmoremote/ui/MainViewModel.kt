@@ -212,6 +212,13 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         )
     }
 
+    /** Result of [tryOverwrite], until dismissed. */
+    private val _testResult = MutableStateFlow<String?>(null)
+    val testResult: StateFlow<String?> = _testResult
+    fun dismissTestResult() { _testResult.value = null }
+
+    fun tryOverwrite() = settingsCommand("Testing C5") { _testResult.value = c.connection.tryOverwrite(5, prompt) }
+
     fun switchToSlot(slot: Int) = settingsCommand("Switching to C$slot") {
         c.connection.selectCustomMode(slot)
         say("Camera is on C$slot")

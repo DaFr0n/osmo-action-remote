@@ -481,7 +481,7 @@ class CameraConnectionManager(
             for (p in presets.filter { it.slot !in sent }) {
                 if (p != first || loaded) {
                     // Also needed within one mode: it leaves the slot that was just saved.
-                    val code = d.request(DumlCommands.mode(p.mode.code), attempts = 1)?.firstOrNull()?.toInt()?.and(0xFF)
+                    val code = switchMode(d, p.mode)
                     if (code != 0 && p.mode != mode) break // the next connection switches the usual way
                     delay(MODE_SETTLE_MS)
                     mode = p.mode
@@ -506,7 +506,8 @@ class CameraConnectionManager(
      */
     private suspend fun keepMatching(d: SettingsChannel, presets: List<Preset>, sent: MutableMap<Int, List<SettingResult>>, checks: MutableMap<Int, List<SettingResult>>) {
         // Loading slots needs a way back to a normal mode afterwards.
-        if (d.request(DumlCommands.mode(presets.first().mode.code), attempts = 1)?.firstOrNull()?.toInt() != 0) return
+        // "Not now" still means that the camera knows the command, and deleting a good slot is worse than a wait.
+        if (switchMode(d, presets.first().mode) !in listOf(0, DumlCommands.TRY_AGAIN)) return
         (listOf(SLOT_LIST) + SLOT_VALUES).forEachIndexed { i, name -> d.request(DumlCommands.subscribe(name, SLOT_LIST_ID + 0x10 + i), attempts = 1, timeoutMs = 500) }
         waitUntil(1_000) { d.reported(SLOT_LIST) != null }
         for (p in presets) {
@@ -522,8 +523,45 @@ class CameraConnectionManager(
             }
         }
         // Back to a normal mode, so that what follows cannot touch the last slot.
-        d.request(DumlCommands.mode(presets.first().mode.code), attempts = 1)
+        switchMode(d, presets.first().mode)
         delay(MODE_SETTLE_MS)
+    }
+
+    /** Switches to a normal mode over Wi-Fi. The camera can be busy for a moment after a save or another switch. */
+    private suspend fun switchMode(d: SettingsChannel, mode: CameraMode): Int? {
+        var code: Int? = null
+        for (i in 0 until 6) {
+            if (i > 0) delay(500)
+            code = d.request(DumlCommands.mode(mode.code), attempts = 1)?.firstOrNull()?.toInt()?.and(0xFF)
+            if (code != DumlCommands.TRY_AGAIN) break
+        }
+        return code
+    }
+
+    /**
+     * Tries operation 1 of the custom mode parameter on C[slot]. Its meaning is
+     * unknown; if it overwrites a slot in use, slots need not be deleted and stay
+     * in Quick Switch. Saves plain video settings, so that a slot holding a
+     * timelapse shows whether it worked. Returns what happened, in words.
+     */
+    suspend fun tryOverwrite(slot: Int, prompt: (String) -> Unit): String = withAppLink(prompt, overWifi = true) { d ->
+        logger.log("---- overwrite test on C$slot ----")
+        d.request(DumlCommands.subscribe(SLOT_LIST, SLOT_LIST_ID), attempts = 1, timeoutMs = 500)
+        waitUntil(1_000) { d.reported(SLOT_LIST) != null }
+        fun mode() = d.reported(SLOT_LIST)?.let { DumlCommands.slotMode(it, slot) }
+        if (mode() != CameraMode.TIMELAPSE.code) return@withAppLink "C$slot does not hold a timelapse. Save all to the camera first."
+        val switched = switchMode(d, CameraMode.VIDEO)
+        if (switched != 0) return@withAppLink "The camera did not switch to video. Nothing was changed, try again."
+        delay(MODE_SETTLE_MS)
+        val code = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_OVERWRITE), attempts = 1, timeoutMs = 4_000)?.firstOrNull()?.toInt()?.and(0xFF)
+        waitUntil(3_000) { mode() == CameraMode.VIDEO.code }
+        val now = mode()
+        logger.log("overwrite test: answer ${code?.let { "%02x".format(it) }}, C$slot mode $now")
+        when {
+            now == CameraMode.VIDEO.code -> "It works: C$slot was overwritten. Check now whether it is still in Quick Switch."
+            now == CameraMode.TIMELAPSE.code -> "It does not overwrite. C$slot is unchanged."
+            else -> "C$slot is now empty or unreadable. Save all to the camera restores it."
+        }
     }
 
     /** Loads each slot in turn, compares it with its preset and adds any differences to [into]. Ends on the lowest slot. */
@@ -660,7 +698,7 @@ class CameraConnectionManager(
         const val PHOTO_FINISH_MS = 45_000L
         const val CLOCK_TOLERANCE_S = 5L
         const val RESTORE_MS = 40_000L
-        const val LAST_PARAM = 0xFF
+        const val LAST_PARAM = 0x60
         val READABLE = listOf(
             "cam_image_effect", "cam_expo_param", "shutter_param", "cam_video_param_v2", "cam_lapse_param", "cam_photo_param_new",
             "cam_custom_mode_params", "camcap_custom_mode", "camcap_sharpness", "camcap_denoise", "camcap_color_mode", "camcap_shutter_max", "camcap_fov",
@@ -669,6 +707,7 @@ class CameraConnectionManager(
         )
         const val SLOT_SAVE = 0
         const val SLOT_DELETE = 2
+        const val SLOT_OVERWRITE = 1 // unproven, see tryOverwrite
         const val SLOT_LOAD_MS = 2_000L
         const val NOT_NOW = 0xE4
         const val SLOT_LIST_ID = 0x6B00

@@ -106,6 +106,25 @@ fun ManageScreen(vm: MainViewModel, onShowLog: () -> Unit, onClose: () -> Unit) 
         Spacer(Modifier.height(10.dp))
         GhostButton(if (busy == "Reading the camera") "Reading…" else "Read camera settings into the log", enabled = canSetClock) { vm.logCameraSettings() }
         Spacer(Modifier.height(10.dp))
+        var confirmTest by remember { mutableStateOf(false) }
+        GhostButton(if (busy == "Testing C5") "Testing…" else "Test overwriting C5", enabled = canSetClock) { confirmTest = true }
+        if (confirmTest) AlertDialog(
+            onDismissRequest = { confirmTest = false },
+            title = { Text("Test overwriting C5?") },
+            text = { Text("This sends the camera a command nobody has documented, to find a way of changing a slot without losing it from Quick Switch. It may replace or empty C5. Save all to the camera puts C5 back afterwards.") },
+            confirmButton = { TextButton(onClick = { confirmTest = false; vm.tryOverwrite() }) { Text("Test") } },
+            dismissButton = { TextButton(onClick = { confirmTest = false }) { Text("Cancel") } },
+        )
+        val testResult by vm.testResult.collectAsStateWithLifecycle()
+        testResult?.let { text ->
+            AlertDialog(
+                onDismissRequest = { vm.dismissTestResult() },
+                title = { Text("Test result") },
+                text = { Text(text) },
+                confirmButton = { TextButton(onClick = { vm.dismissTestResult() }) { Text("Close") } },
+            )
+        }
+        Spacer(Modifier.height(10.dp))
         val uri = LocalUriHandler.current
         GhostButton("Source code, help and ESP32 firmware") { uri.openUri(Links.REPO) }
     }
