@@ -708,8 +708,38 @@ class CameraConnectionManager(
         if (_state.value is ConnectionState.Ready && status.value?.sleeping == false) return
         route().waker.wake(device)
         // The camera answers on the same link (or after a reconnect) with an awake status push.
-        withTimeoutOrNull(wakeConfirmMs) { status.first { it != null && !it.sleeping } }
-            ?: throw CommandException("camera did not wake up")
+        val awake = withTimeoutOrNull(wakeConfirmMs) { status.first { it != null && !it.sleeping } } != null
+        if (!awake && (route().network == null || !wakeOverLink(device))) throw CommandException("camera did not wake up")
+    }
+
+    /**
+     * Tries the wake command of DJI's app, for a phone whose broadcast the camera
+     * ignores. It needs the settings link, so the remote link is closed for it.
+     */
+    private suspend fun wakeOverLink(device: CameraDevice): Boolean {
+        logger.log("---- wake over the settings link ----")
+        job?.cancelAndJoin()
+        job = null
+        restoreAfterAppLink = true
+        _state.value = ConnectionState.Connecting(device)
+        val linkScope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
+        var link: CameraTransport? = null
+        try {
+            link = openAppLink(device)
+            DumlSession(link, linkScope, appIdentity(), logger).wake()
+        } catch (e: TransportException) {
+            logger.log("wake: no settings link (${e.message})")
+        } finally {
+            withContext(NonCancellable) {
+                linkScope.cancel()
+                link?.let { runCatching { it.disconnect() } }
+                delay(linkSettleMs)
+                if (restoreAfterAppLink) { _status.value = null; connect(device) }
+            }
+        }
+        val awake = withTimeoutOrNull(wakeConfirmMs) { status.first { it != null && !it.sleeping } } != null
+        logger.log("---- wake over the settings link: ${if (awake) "awake" else "still asleep"} ----")
+        return awake
     }
 
     /** Best effort: waits for the status push to reflect a change, never throws. */

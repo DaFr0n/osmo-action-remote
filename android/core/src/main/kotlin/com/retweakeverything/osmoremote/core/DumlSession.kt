@@ -92,6 +92,19 @@ class DumlSession(
         }
     }
 
+    /**
+     * What Mimo does to wake an Osmo Nano. A sleeping camera cannot ask the user
+     * for approval, so the pairing answer does not matter here.
+     */
+    suspend fun wake() {
+        request(DumlCommands.openSession(), attempts = 1, timeoutMs = 500)
+        request(DumlCommands.pair(identity), attempts = 1, timeoutMs = 2_000)
+        repeat(WAKE_TRIES) {
+            request(DumlCommands.keepAlive(), attempts = 1, timeoutMs = 300)
+            request(DumlCommands.wake(), attempts = 1, timeoutMs = 1_200)
+        }
+    }
+
     private suspend fun write(bytes: ByteArray) = writeLock.withLock { transport.write(bytes) }
 
     private fun onFrame(f: DumlFrame) {
@@ -111,6 +124,7 @@ class DumlSession(
     }
 
     private companion object {
+        const val WAKE_TRIES = 3
         const val APPROVAL_MS = 60_000L
         const val KEEPALIVE_MS = 1_000L
 
