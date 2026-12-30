@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Simulates the Action 5 Pro's observed behavior at the byte level: replies
@@ -172,7 +171,14 @@ class FakeCameraTransport(
                 }
             }
 
-            override suspend fun receive(timeoutMs: Int): ByteArray? = withTimeoutOrNull(timeoutMs.toLong()) { out.receiveCatching().getOrNull() }
+            /** Polls: a timed-out channel receive can swallow a packet arriving at that instant, which a socket never does. */
+            override suspend fun receive(timeoutMs: Int): ByteArray? {
+                repeat(timeoutMs / 10) {
+                    out.tryReceive().getOrNull()?.let { return it }
+                    delay(10)
+                }
+                return null
+            }
             override fun close() { out.close() }
         }
     }
