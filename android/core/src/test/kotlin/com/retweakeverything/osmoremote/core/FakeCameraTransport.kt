@@ -105,6 +105,7 @@ class FakeCameraTransport(
     var slotsForgetSharpness = false
     private data class Contents(val params: Map<Int, Int>, val sharpness: Int, val denoise: Int, val ev: Int, val auto: Int, val kelvin: Int, val mode: Int, val rest: List<Int>)
     private val slotContents = mutableMapOf<Int, Contents>()
+    fun storedMode(slot: Int) = slotContents[slot]?.mode
     var evBusy = 0
     var clockWorks = true
     private var clock = byteArrayOf(0xEA.toByte(), 0x07, 1, 1, 0, 0, 0)
@@ -213,7 +214,10 @@ class FakeCameraTransport(
     var loadBusy = 0
     /** As on an Action 4, a shutter speed that is already set is refused. */
     var refusesSameShutter = false
-    var overwriteWorks = true
+    enum class Overwrite { WORKS, REFUSED, IGNORED }
+    var overwrite = Overwrite.WORKS
+    /** Slots in the camera's Quick Switch list. */
+    val ticked = mutableSetOf<Int>()
 
     private fun answerDuml(f: DumlFrame, emit: (ByteArray) -> Unit) {
         val isSetting = f.cmdSet == 0x02 && f.cmdId != 0xE1 && !(f.cmdId == 0x8E && f.payload[2].toInt() == 0x2F)
@@ -264,12 +268,15 @@ class FakeCameraTransport(
                     b[0] == 1 && pid == 0x2F && b[6] == 3 && loadBusy-- > 0 -> answer(0xE1) // seen on an Action 4
                     b[0] == 1 && pid == 0x2F -> {
                         if (b[6] == 0 && b[5] in savedSlots) return answer(0xE4) // seen on an Action 4
-                        if (b[6] == 1) {
-                            if (!overwriteWorks) return answer(0xE3)
-                            slotContents[b[5]] = slotContents.getValue(b[5]).copy(mode = modeCode)
+                        if (b[6] == 1) { // a guess: the camera's own menu overwrites and adds to Quick Switch
+                            if (overwrite == Overwrite.REFUSED || b[5] !in savedSlots) return answer(0xE3)
+                            if (overwrite == Overwrite.IGNORED) return answer(0)
+                            slotContents[b[5]] = Contents(params.toMap(), if (slotsForgetSharpness) 0 else sharpness, denoise, ev, auto, kelvin, modeCode, listOf(resolution, fps, interval, duration, iso, shutter))
+                            customMode = b[5]
+                            ticked += b[5]
                             emit(slotList())
                         }
-                        if (b[6] == 2) { savedSlots -= b[5]; slotContents -= b[5] }
+                        if (b[6] == 2) { savedSlots -= b[5]; slotContents -= b[5]; ticked -= b[5] }
                         if (b[6] == 0) {
                             slotContents[b[5]] = Contents(params.toMap(), if (slotsForgetSharpness) 0 else sharpness, denoise, ev, auto, kelvin, modeCode, listOf(resolution, fps, interval, duration, iso, shutter))
                             customMode = b[5] // the new slot is in use from here on

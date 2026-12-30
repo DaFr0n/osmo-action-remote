@@ -409,7 +409,7 @@ class CameraConnectionManager(
             buildList {
                 addAll(PresetApplier(d).apply(preset))
                 if (store) {
-                    val problem = storeSlot(d, preset.slot)
+                    val problem = storeSlot(d, preset.slot, preset.mode, overwrite = false)
                     val listed = d.reported(SLOT_LIST)?.let { DumlCommands.slotFilled(it, preset.slot) } == true
                     add(SettingResult(saving, problem == null, problem ?: if (listed) CONFIRMED else "accepted, check it on the camera"))
                     // The slot is loaded now, so this shows what it really holds.
@@ -429,9 +429,10 @@ class CameraConnectionManager(
      * Sends and stores every preset that has a slot. All of them go over one
      * connection where the camera allows it, and every slot is then loaded and
      * compared. Whatever fails is done again on a connection of its own, which is
-     * slower but known to work.
+     * slower but known to work. Slots that already match are left alone, unless
+     * [rewrite] asks for all of them, to get them into Quick Switch.
      */
-    suspend fun storeAll(presets: List<Preset>, clock: CameraClock? = null, progress: (Preset) -> Unit = {}, prompt: (String) -> Unit): List<Pair<Preset, List<SettingResult>>> {
+    suspend fun storeAll(presets: List<Preset>, clock: CameraClock? = null, rewrite: Boolean = false, progress: (Preset) -> Unit = {}, prompt: (String) -> Unit): List<Pair<Preset, List<SettingResult>>> {
         val all = presets.filter { it.slot in 1..5 }.distinctBy { it.slot }.sortedBy { it.slot }
         val sent = mutableMapOf<Int, List<SettingResult>>()
         val checks = mutableMapOf<Int, List<SettingResult>>()
@@ -444,7 +445,7 @@ class CameraConnectionManager(
             if (rest.isEmpty()) break
             problem = null
             try {
-                storeTogether(rest, clock.takeIf { sent.isEmpty() }, sent, checks, progress, prompt)
+                storeTogether(rest, clock.takeIf { sent.isEmpty() }, rewrite, sent, checks, progress, prompt)
             } catch (e: NotApprovedException) {
                 if (sent.isEmpty()) throw e
                 problem = e
@@ -483,7 +484,7 @@ class CameraConnectionManager(
 
     /** Stores as many of [presets] as one connection allows, at least the first, and adds them to [sent] and [checks]. */
     private suspend fun storeTogether(
-        presets: List<Preset>, clock: CameraClock?, sent: MutableMap<Int, List<SettingResult>>, checks: MutableMap<Int, List<SettingResult>>,
+        presets: List<Preset>, clock: CameraClock?, rewrite: Boolean, sent: MutableMap<Int, List<SettingResult>>, checks: MutableMap<Int, List<SettingResult>>,
         progress: (Preset) -> Unit, prompt: (String) -> Unit,
     ) {
         requireIdle()
@@ -492,7 +493,7 @@ class CameraConnectionManager(
         withAppLink(prompt, overWifi = true) { d ->
             var mode = first.mode
             val done = mutableListOf<Preset>()
-            val loaded = sent.isEmpty() && keepMatching(d, presets, sent, checks)
+            val loaded = !rewrite && sent.isEmpty() && keepMatching(d, presets, sent, checks)
             for (p in presets.filter { it.slot !in sent }) {
                 if (p != first || loaded) {
                     // Also needed within one mode: it leaves the slot that was just saved.
@@ -503,7 +504,7 @@ class CameraConnectionManager(
                 }
                 progress(p)
                 val results = PresetApplier(d).apply(p)
-                var problem = storeSlot(d, p.slot, load = false)
+                var problem = storeSlot(d, p.slot, p.mode, load = false)
                 val list = d.reported(SLOT_LIST)
                 val storedMode = list?.let { DumlCommands.slotMode(it, p.slot) }
                 if (problem == null && storedMode != null && storedMode != p.mode.code) problem = "the camera saved another mode"
@@ -562,32 +563,6 @@ class CameraConnectionManager(
         return code
     }
 
-    /**
-     * Tries operation 1 of the custom mode parameter on C[slot]. Its meaning is
-     * unknown; if it overwrites a slot in use, slots need not be deleted and stay
-     * in Quick Switch. Saves plain video settings, so that a slot holding a
-     * timelapse shows whether it worked. Returns what happened, in words.
-     */
-    suspend fun tryOverwrite(slot: Int, prompt: (String) -> Unit): String = withAppLink(prompt, overWifi = true) { d ->
-        logger.log("---- overwrite test on C$slot ----")
-        d.request(DumlCommands.subscribe(SLOT_LIST, SLOT_LIST_ID), attempts = 1, timeoutMs = 500)
-        waitUntil(1_000) { d.reported(SLOT_LIST) != null }
-        fun mode() = d.reported(SLOT_LIST)?.let { DumlCommands.slotMode(it, slot) }
-        if (mode() != CameraMode.TIMELAPSE.code) return@withAppLink "C$slot does not hold a timelapse. Save all to the camera first."
-        val switched = switchMode(d, CameraMode.VIDEO)
-        if (switched != 0) return@withAppLink "The camera did not switch to video. Nothing was changed, try again."
-        delay(MODE_SETTLE_MS)
-        val code = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_OVERWRITE), attempts = 1, timeoutMs = 4_000)?.firstOrNull()?.toInt()?.and(0xFF)
-        waitUntil(3_000) { mode() == CameraMode.VIDEO.code }
-        val now = mode()
-        logger.log("overwrite test: answer ${code?.let { "%02x".format(it) }}, C$slot mode $now")
-        when {
-            now == CameraMode.VIDEO.code -> "It works: C$slot was overwritten. Check now whether it is still in Quick Switch."
-            now == CameraMode.TIMELAPSE.code -> "It does not overwrite. C$slot is unchanged."
-            else -> "C$slot is now empty or unreadable. Save all to the camera restores it."
-        }
-    }
-
     /** Loads each slot in turn, compares it with its preset and adds any differences to [into]. Ends on the lowest slot. */
     private suspend fun checkSlots(d: SettingsChannel, presets: List<Preset>, into: MutableMap<Int, List<SettingResult>>) {
         listOf("cam_image_effect", "cam_expo_param").forEachIndexed { i, name -> d.request(DumlCommands.subscribe(name, SLOT_LIST_ID + 1 + i), attempts = 1, timeoutMs = 500) }
@@ -608,27 +583,54 @@ class CameraConnectionManager(
         repeat((maxMs / 100).toInt()) { if (condition()) return; delay(100) }
     }
 
-    /** Stores the current settings in C[slot], then with [load] switches to it so the camera's status shows it. Null on success, otherwise the reason. */
-    private suspend fun storeSlot(d: SettingsChannel, slot: Int, load: Boolean = true): String? {
+    /**
+     * Stores the current settings in C[slot], then with [load] switches to it so
+     * the camera's status shows it. Null on success, otherwise the reason.
+     *
+     * Overwriting is what the camera's own menu does, and that adds the slot to
+     * Quick Switch. The command for it is a guess, so it only counts when the
+     * camera then lists the slot with the right [mode], and callers compare the
+     * contents. Without [overwrite], a slot in use is deleted first, which takes
+     * it out of Quick Switch.
+     */
+    private suspend fun storeSlot(d: SettingsChannel, slot: Int, mode: CameraMode?, load: Boolean = true, overwrite: Boolean = true): String? {
         d.request(DumlCommands.subscribe(SLOT_LIST, SLOT_LIST_ID), attempts = 1, timeoutMs = 500)
         waitUntil(1_000) { d.reported(SLOT_LIST) != null }
         fun filled() = d.reported(SLOT_LIST)?.let { DumlCommands.slotFilled(it, slot) }
         suspend fun send(operation: Int) =
             d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, operation), attempts = 1, timeoutMs = 4_000)?.firstOrNull()?.toInt()?.and(0xFF)
+        suspend fun overwritten(): Boolean {
+            if (send(SLOT_OVERWRITE) != 0) return false
+            // The camera lists the slot it has just stored as the one in use.
+            fun shows() = d.reported(SLOT_LIST)?.let { it.getOrNull(2)?.toInt() == slot && (mode == null || DumlCommands.slotMode(it, slot) == mode.code) } == true
+            waitUntil(SLOT_SETTLE_MS) { shows() }
+            return shows()
+        }
+
+        var inUse = filled() == true
+        if (inUse && overwrite) {
+            if (overwritten()) { logger.log("C$slot overwritten"); inUse = false } else logger.log("C$slot not overwritten, deleting it first")
+            if (!inUse) {
+                if (load) loadSlot(d, slot).also { delay(1_000) }
+                return null
+            }
+        }
         var code = send(SLOT_SAVE)
-        // An Action 4 does not overwrite: a slot in use has to be emptied first.
-        val inUse = code == NOT_NOW && filled() == true
-        if (inUse) {
+        // An Action 4 does not save over a slot in use: it has to be emptied first.
+        val refused = code == NOT_NOW && inUse
+        if (refused) {
             val removed = send(SLOT_DELETE)
             if (removed != 0) return "C$slot is in use and could not be emptied. Delete it on the camera, then try again"
             waitUntil(SLOT_SETTLE_MS) { filled() == false }
             delay(200)
             code = send(SLOT_SAVE)
         }
-        if (code != 0) return (if (inUse) "the old C$slot was removed, but the new one was not saved: " else "") + (code?.let { DumlCommands.refusal(it) } ?: "no answer")
+        if (code != 0) return (if (refused) "the old C$slot was removed, but the new one was not saved: " else "") + (code?.let { DumlCommands.refusal(it) } ?: "no answer")
         waitUntil(SLOT_SETTLE_MS) { filled() == true } // the new list follows within a second
+        // Saving alone leaves a new slot out of Quick Switch. Whether this puts it in cannot be read back.
+        if (overwrite) logger.log("C$slot saved, then overwritten: ${overwritten()}")
         if (load) {
-            d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_LOAD), attempts = 1)
+            loadSlot(d, slot)
             delay(1_000)
         }
         return null
@@ -641,7 +643,7 @@ class CameraConnectionManager(
      */
     suspend fun saveCustomMode(slot: Int, prompt: (String) -> Unit): Boolean {
         require(slot in 1..5) { "slot must be 1-5" }
-        withAppLink(prompt, overWifi = true) { d -> storeSlot(d, slot)?.let { throw CommandException("C$slot was not saved: $it") } }
+        withAppLink(prompt, overWifi = true) { d -> storeSlot(d, slot, status.value?.mode)?.let { throw CommandException("C$slot was not saved: $it") } }
         return status.value?.customMode == slot
     }
 
@@ -734,7 +736,7 @@ class CameraConnectionManager(
         )
         const val SLOT_SAVE = 0
         const val SLOT_DELETE = 2
-        const val SLOT_OVERWRITE = 1 // unproven, see tryOverwrite
+        const val SLOT_OVERWRITE = 1 // a guess, see storeSlot
         const val SLOT_LOAD_MS = 2_000L
         const val NOT_NOW = 0xE4
         const val SLOT_LIST_ID = 0x6B00

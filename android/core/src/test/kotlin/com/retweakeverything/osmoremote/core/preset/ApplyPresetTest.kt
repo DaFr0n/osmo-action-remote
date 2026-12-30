@@ -8,6 +8,7 @@ import com.retweakeverything.osmoremote.core.FakeCameraTransport
 import com.retweakeverything.osmoremote.core.FakeRoute
 import com.retweakeverything.osmoremote.core.InMemoryPairingStore
 import com.retweakeverything.osmoremote.core.NotApprovedException
+import com.retweakeverything.osmoremote.protocol.CameraMode
 import com.retweakeverything.osmoremote.protocol.toHex
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -181,6 +182,45 @@ class ApplyPresetTest {
         mgr.disconnect()
     }
 
+    @Test fun slotsOverwrittenWithPhotoAreRestored() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        mgr.storeAll(DefaultPresets.all) {}
+        // What the camera's own menu does while it is in Photo mode.
+        for (slot in 1..5) { mgr.setMode(CameraMode.PHOTO); mgr.saveCustomMode(slot) {} }
+        assertEquals(setOf(CameraMode.PHOTO.code), (1..5).map { fake.storedMode(it) }.toSet())
+        val all = mgr.storeAll(DefaultPresets.all) {}
+        assertEquals(emptyList<String>(), all.flatMap { (p, r) -> r.filterNot { it.ok }.map { "${p.name}: ${it.name} ${it.detail}" } })
+        assertEquals(DefaultPresets.all.filter { it.slot != 0 }.sortedBy { it.slot }.map { it.mode.code }, (1..5).map { fake.storedMode(it) })
+        mgr.disconnect()
+    }
+
+    @Test fun rewritingPutsEverySlotInQuickSwitch() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        mgr.storeAll(DefaultPresets.all) {}
+        assertEquals("new slots", setOf(1, 2, 3, 4, 5), fake.ticked)
+        fake.ticked.clear()
+        mgr.storeAll(DefaultPresets.all) {}
+        assertEquals("matching slots are left alone", emptySet<Int>(), fake.ticked)
+        val all = mgr.storeAll(DefaultPresets.all, rewrite = true) {}
+        assertEquals(setOf(1, 2, 3, 4, 5), fake.ticked)
+        assertTrue(all.all { (_, r) -> r.all { it.ok } })
+        mgr.disconnect()
+    }
+
+    @Test fun slotsAreRightWhenOverwritingDoesNotWork() = runTest {
+        for (how in listOf(FakeCameraTransport.Overwrite.REFUSED, FakeCameraTransport.Overwrite.IGNORED)) {
+            val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; overwrite = how }
+            val mgr = connect(fake)
+            mgr.storeAll(DefaultPresets.all) {}
+            val changed = DefaultPresets.all.map { it.copy(kelvin = 5000) }
+            val failed = mgr.storeAll(changed) {}.flatMap { (p, r) -> r.filterNot { it.ok }.map { "$how ${p.name}: ${it.name} ${it.detail}" } }
+            assertEquals(emptyList<String>(), failed)
+            mgr.disconnect()
+        }
+    }
+
     @Test fun aMissedApprovalChangesNothing() = runTest {
         val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
         val mgr = connect(fake)
@@ -204,10 +244,12 @@ class ApplyPresetTest {
         val mgr = connect(fake)
         mgr.storeAll(DefaultPresets.all) {}
         fun deleted() = fake.dumlReceived.filter { it.cmdId == 0x8E && it.payload[2].toInt() == 0x2F && it.payload[6].toInt() == 2 }.map { it.payload[5].toInt() }
+        fun overwritten() = fake.dumlReceived.filter { it.cmdId == 0x8E && it.payload[2].toInt() == 0x2F && it.payload[6].toInt() == 1 }.map { it.payload[5].toInt() }
         assertEquals(emptyList<Int>(), deleted())
 
         fake.modeBusy = 2 // a busy camera must not lead to deleting good slots
         fake.loadBusy = 2
+        val before = overwritten().size
         val same = mgr.storeAll(DefaultPresets.all) {}
         assertEquals(emptyList<Int>(), deleted())
         assertTrue(same.all { (_, r) -> r.all { it.ok } })
@@ -217,20 +259,9 @@ class ApplyPresetTest {
             when (it.slot) { 2 -> it.copy(fps = 3); 4 -> it.copy(intervalTenths = 50); 5 -> it.copy(iso = 800); else -> it }
         }
         val results = mgr.storeAll(changed) {}
-        assertEquals(listOf(2, 4, 5), deleted())
+        assertEquals(listOf(2, 4, 5), overwritten().drop(before))
+        assertEquals("overwriting needs no deleting", emptyList<Int>(), deleted())
         assertEquals(emptyList<String>(), results.flatMap { (p, r) -> r.filterNot { it.ok }.map { "${p.name}: ${it.name} ${it.detail}" } })
-        mgr.disconnect()
-    }
-
-    @Test fun theOverwriteTestTellsWhatHappened() = runTest {
-        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
-        val mgr = connect(fake)
-        assertTrue(mgr.tryOverwrite(5) {}.startsWith("C5 does not hold"))
-        mgr.storeAll(DefaultPresets.all) {}
-        fake.overwriteWorks = false
-        assertTrue(mgr.tryOverwrite(5) {}.startsWith("It does not overwrite"))
-        fake.overwriteWorks = true
-        assertTrue(mgr.tryOverwrite(5) {}.startsWith("It works"))
         mgr.disconnect()
     }
 

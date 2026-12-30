@@ -208,8 +208,9 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     val allReport: StateFlow<List<ApplyReport>?> = _allReport
     fun dismissAllReport() { _allReport.value = null }
 
-    fun saveAllToCamera() = settingsCommand("Saving all presets") {
-        val all = c.connection.storeAll(presets.value, phoneClock().takeIf { _autoClock.value }, progress = { say("Saving C${it.slot} ${it.name}…") }, prompt = prompt)
+    /** With [rewrite], slots that already match are written again too. */
+    fun saveAllToCamera(rewrite: Boolean = false) = settingsCommand("Saving all presets") {
+        val all = c.connection.storeAll(presets.value, phoneClock().takeIf { _autoClock.value }, rewrite, progress = { say("Saving C${it.slot} ${it.name}…") }, prompt = prompt)
         if (all.any { (_, r) -> r.any { it.name == "Date and time" && it.ok } }) clockWasSet()
         _allReport.value = all.map { (p, r) -> ApplyReport(p, r, stored = r.any { it.name.startsWith("Save to C") && it.ok }) }
     }
@@ -229,13 +230,6 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
             },
         )
     }
-
-    /** Result of [tryOverwrite], until dismissed. */
-    private val _testResult = MutableStateFlow<String?>(null)
-    val testResult: StateFlow<String?> = _testResult
-    fun dismissTestResult() { _testResult.value = null }
-
-    fun tryOverwrite() = settingsCommand("Testing C5") { _testResult.value = c.connection.tryOverwrite(5, prompt) }
 
     fun switchToSlot(slot: Int) = settingsCommand("Switching to C$slot") {
         c.connection.selectCustomMode(slot)

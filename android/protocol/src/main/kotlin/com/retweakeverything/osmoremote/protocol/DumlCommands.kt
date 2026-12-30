@@ -143,10 +143,10 @@ object DumlCommands {
 
     /**
      * Whether C[slot] holds something, from a `cam_custom_mode_params` value.
-     * An empty slot is listed as `01 03 <slot> FF 00`.
+     * An empty slot is listed as `01 03 <slot> FF`, then 00 or 10.
      */
     fun slotFilled(list: ByteArray, slot: Int): Boolean {
-        val empty = byteArrayOf(1, 3, slot.toByte(), 0xFF.toByte(), 0)
+        val empty = byteArrayOf(1, 3, slot.toByte(), 0xFF.toByte())
         return list.size > 3 && (0..list.size - empty.size).none { i -> empty.indices.all { list[i + it] == empty[it] } }
     }
 

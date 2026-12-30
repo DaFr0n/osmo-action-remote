@@ -146,9 +146,9 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
     if (confirmAll) AlertDialog(
         onDismissRequest = { confirmAll = false },
         title = { Text("Save all presets to the camera?") },
-        text = { Text("Slots that already match are left alone. Any other of ${presets.map { it.slot }.filter { it != 0 }.distinct().sorted().joinToString(", ") { "C$it" }} is deleted and saved again, which can take it out of Quick Switch. It takes about a minute, or a few if the camera needs a second try. Keep the app open and the camera on.") },
-        confirmButton = { TextButton(onClick = { confirmAll = false; vm.saveAllToCamera() }) { Text("Save all") } },
-        dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Cancel") } },
+        text = { Text("Save changes only writes the slots that differ from your presets. Rewrite all writes every slot again, which may put them back in Quick Switch. Both replace what the camera has in ${presets.map { it.slot }.filter { it != 0 }.distinct().sorted().joinToString(", ") { "C$it" }}. Keep the app open and the camera on.") },
+        confirmButton = { TextButton(onClick = { confirmAll = false; vm.saveAllToCamera() }) { Text("Save changes") } },
+        dismissButton = { TextButton(onClick = { confirmAll = false; vm.saveAllToCamera(rewrite = true) }) { Text("Rewrite all") } },
     )
     confirmStore?.let { p ->
         AlertDialog(
