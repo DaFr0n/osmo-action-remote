@@ -40,10 +40,16 @@ for a Flashforge AD5X; choose the printer, filament and bed yourself.
 2. Lay the board in the tray, USB-C in the opening. It must lie flat.
 3. Press on the middle of both long sides until the lid clicks.
 
-| The snap is | Change `bite` in `source/lid.part.txt` (0.3 mm) |
-| --- | --- |
-| too loose | to 0.35 mm |
-| too tight | to 0.2 mm. Do not force it. |
+How far the clips reach in is `bite` in `source/lid.part.txt`, now 0.40 mm. Simulated:
+
+| Printer runs | To close | To open | Peak stretch (PETG guide limit 2.5%) |
+| --- | --- | --- | --- |
+| loose | 7 N | 6 N | 1.0% |
+| typical | 27 N | 21 N | 2.1% |
+| tight | 49 N | 41 N | 2.7%, the clips may crack |
+
+If the lid is stiff, do not force it: try 0.30 mm. Do not go above 0.40 mm, or the
+clips no longer fit their pockets. After changing it, export the STL, 3MF and STEP again.
 
 After an hour closed and powered, feel the case. If it is hot instead of warm,
 unplug it. Heat has not been tested. The case is not waterproof.
