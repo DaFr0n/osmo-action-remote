@@ -70,7 +70,8 @@ class PresetApplier(private val channel: SettingsChannel) {
             )
         }
         if (p.mode == CameraMode.PHOTO) {
-            command("Photo size", "Large, 4:3", DumlCommands.photoLarge43())
+            // An Action 4 has a single 4:3 size and refuses the Action 6's code for L.
+            command("Photo size", "4:3", DumlCommands.photo43(4), DumlCommands.photo43(3))
             p.raw?.let { command("Photo format", if (it) "JPEG+RAW" else "JPEG", DumlCommands.photoStorage(it)) }
         }
         return results.toList()

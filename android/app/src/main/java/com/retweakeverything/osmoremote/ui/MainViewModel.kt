@@ -161,7 +161,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     // ---- presets ----
 
     /** Result of the last preset sent to the camera, until dismissed. */
-    data class ApplyReport(val preset: Preset, val results: List<SettingResult>)
+    data class ApplyReport(val preset: Preset, val results: List<SettingResult>, val stored: Boolean = false)
 
     private val _report = MutableStateFlow<ApplyReport?>(null)
     val report: StateFlow<ApplyReport?> = _report
@@ -173,11 +173,11 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         if (c.runner.isRunning) say("Stop the workflow first") else command(label, block)
     }
 
-    fun applyPreset(preset: Preset) = settingsCommand("Sending ${preset.name}") {
+    fun applyPreset(preset: Preset, store: Boolean = false) = settingsCommand(if (store) "Saving ${preset.name} to C${preset.slot}" else "Sending ${preset.name}") {
         val now = phoneClock()
-        val results = c.connection.applyPreset(preset, now.takeIf { _autoClock.value }, prompt)
+        val results = c.connection.applyPreset(preset, now.takeIf { _autoClock.value }, store, prompt)
         if (results.any { it.name == "Date and time" && it.ok }) clockWasSet()
-        _report.value = ApplyReport(preset, results)
+        _report.value = ApplyReport(preset, results, stored = results.any { it.name.startsWith("Save to C") && it.ok })
     }
 
     fun dismissReport() { _report.value = null }

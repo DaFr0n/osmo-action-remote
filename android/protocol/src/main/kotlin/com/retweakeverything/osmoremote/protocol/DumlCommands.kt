@@ -92,7 +92,8 @@ object DumlCommands {
         lo(durationSeconds), hi(durationSeconds), hi(durationSeconds shr 8), hi(durationSeconds shr 16),
         0, 0, 0, 0, 0, 0, 0,
     )
-    fun photoLarge43() = camera(0x12, 0x04, 0x00)
+    /** Size code, then 0 for 4:3. An Action 6 uses 4 for L and 3 for M. */
+    fun photo43(size: Int) = camera(0x12, size, 0x00)
     fun photoStorage(raw: Boolean) = camera(0x16, if (raw) 2 else 1)
 
     // ---- clock ----

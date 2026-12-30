@@ -382,16 +382,37 @@ class CameraConnectionManager(
     /**
      * Sends every setting in [preset] and reports what the camera said to each.
      * With [clock], the date and time go along, since the link is open anyway.
+     * With [store], the camera then keeps the result in the preset's C slot,
+     * without any setting it refused.
      */
-    suspend fun applyPreset(preset: Preset, clock: CameraClock? = null, prompt: (String) -> Unit): List<SettingResult> {
+    suspend fun applyPreset(preset: Preset, clock: CameraClock? = null, store: Boolean = false, prompt: (String) -> Unit): List<SettingResult> {
+        require(!store || preset.slot in 1..5) { "the preset has no slot" }
         requireIdle()
         val now = status.value
         if (now == null || now.modeCode != preset.mode.code || now.customMode != 0) setMode(preset.mode)
-        return withAppLink(prompt, overWifi = true) { d ->
-            val results = PresetApplier(d).apply(preset)
-            val problem = clock?.let { sendClock(d, it) }
-            if (clock == null) results else results + SettingResult("Date and time", problem == null, problem ?: "set from this phone")
+        val saving = "Save to C${preset.slot}"
+        val results = withAppLink(prompt, overWifi = true) { d ->
+            buildList {
+                addAll(PresetApplier(d).apply(preset))
+                if (store) storeSlot(d, preset.slot).let { add(SettingResult(saving, it == null, it ?: "accepted, check it on the camera")) }
+                if (clock != null) sendClock(d, clock).let { add(SettingResult("Date and time", it == null, it ?: "set from this phone")) }
+            }
         }
+        if (!store || status.value?.customMode != preset.slot) return results
+        return results.map { if (it.name == saving && it.ok) it.copy(detail = "confirmed by the camera") else it }
+    }
+
+    /** Stores the current settings in C[slot], then loads it so the camera's status shows it. Null on success, otherwise the reason. */
+    private suspend fun storeSlot(d: SettingsChannel, slot: Int): String? {
+        // Only for the log: an Action 6 lists its stored slots here, and the list grows with each one.
+        d.request(DumlCommands.subscribe("cam_custom_mode_params", SLOT_LIST_ID), attempts = 1, timeoutMs = 500)
+        val reply = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_SAVE), attempts = 1, timeoutMs = 4_000)
+            ?: return "the camera did not answer; check C$slot on the camera"
+        val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
+        if (code != 0) return DumlCommands.refusal(code)
+        delay(SLOT_SETTLE_MS)
+        d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_LOAD), attempts = 1)
+        return null
     }
 
     /**
@@ -401,13 +422,7 @@ class CameraConnectionManager(
      */
     suspend fun saveCustomMode(slot: Int, prompt: (String) -> Unit): Boolean {
         require(slot in 1..5) { "slot must be 1-5" }
-        withAppLink(prompt) { d ->
-            val reply = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_SAVE), attempts = 1, timeoutMs = 4_000)
-                ?: throw CommandException("the camera did not answer; check C$slot on the camera")
-            val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
-            if (code != 0) throw CommandException("C$slot was not saved: ${DumlCommands.refusal(code)}")
-            d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_LOAD), attempts = 1)
-        }
+        withAppLink(prompt, overWifi = true) { d -> storeSlot(d, slot)?.let { throw CommandException("C$slot was not saved: $it") } }
         return status.value?.customMode == slot
     }
 
@@ -485,6 +500,8 @@ class CameraConnectionManager(
             "cam_custom_mode_params", "camcap_custom_mode", "camcap_sharpness", "camcap_denoise", "camcap_color_mode", "camcap_shutter_max", "camcap_fov",
         )
         const val SLOT_SAVE = 0
+        const val SLOT_LIST_ID = 0x6B00
+        const val SLOT_SETTLE_MS = 1_000L
         const val SLOT_LOAD = 3
         const val MAX_QS_STEPS = 16
         const val MAX_QS_BURST = 3

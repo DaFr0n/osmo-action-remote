@@ -55,13 +55,14 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
     val report by vm.report.collectAsStateWithLifecycle()
     var confirmReset by remember { mutableStateOf(false) }
     var confirmSave by remember { mutableStateOf<Int?>(null) }
+    var confirmStore by remember { mutableStateOf<Preset?>(null) }
     // Presets can be edited without a camera; only sending them needs one.
     val status = latest.takeIf { state is ConnectionState.Ready }
     val canSend = status != null && busy == null && !status.isCapturing && !status.sleeping
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
         Title("Presets")
-        Subtitle("Apply sends the settings over the camera's Wi-Fi, which takes about half a minute. You can then store them in one of its C slots.")
+        Subtitle("Save sends a preset to the camera and stores it in its C slot. Apply sends it without storing it. Both use the camera's Wi-Fi and take about half a minute.")
 
         if (status == null) {
             Text(busy?.let { "$it… The remote reconnects by itself afterwards." } ?: "Connect to the camera to apply a preset.", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
@@ -79,6 +80,7 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
         presets.forEach { preset ->
             PresetCard(
                 preset, canSend,
+                onStore = { confirmStore = preset },
                 onApply = { vm.applyPreset(preset) },
                 onEdit = { onEdit(preset) },
                 menu = buildList {
@@ -110,6 +112,15 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
             dismissButton = { TextButton(onClick = { confirmSave = null }) { Text("Cancel") } },
         )
     }
+    confirmStore?.let { p ->
+        AlertDialog(
+            onDismissRequest = { confirmStore = null },
+            title = { Text("Save ${p.name} to C${p.slot}?") },
+            text = { Text("This replaces what the camera has in C${p.slot}.") },
+            confirmButton = { TextButton(onClick = { confirmStore = null; vm.applyPreset(p, store = true) }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { confirmStore = null }) { Text("Cancel") } },
+        )
+    }
     if (confirmReset) AlertDialog(
         onDismissRequest = { confirmReset = false },
         title = { Text("Reset all presets?") },
@@ -128,6 +139,8 @@ private fun ReportDialog(report: MainViewModel.ApplyReport, status: CameraStatus
         title = {
             Text(
                 when {
+                    report.stored && failed.isNotEmpty() -> "Saved to C${report.preset.slot} without ${failed.size} of the settings"
+                    report.stored -> "${report.preset.name} saved to C${report.preset.slot}"
                     failed.isNotEmpty() -> "${failed.size} of ${report.results.size} settings not applied"
                     differences.isNotEmpty() -> "Accepted, but the camera shows something else"
                     else -> "${report.preset.name} applied"
@@ -146,19 +159,19 @@ private fun ReportDialog(report: MainViewModel.ApplyReport, status: CameraStatus
                 }
                 differences.forEach { Text(it, color = Palette.warn, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
                 if (failed.isNotEmpty()) Text(
-                    "Set the ones marked ✗ on the camera itself.", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp),
+                    if (report.stored) "To include the ones marked ✗, set them on the camera, then tap Save again." else "Set the ones marked ✗ on the camera itself.", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp),
                 )
             }
         },
         confirmButton = {
-            if (report.preset.slot != 0) TextButton(onClick = onSaveToSlot) { Text("Save to C${report.preset.slot}") }
+            if (report.preset.slot != 0) TextButton(onClick = onSaveToSlot) { Text(if (report.stored) "Save again" else "Save to C${report.preset.slot}") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }
 
 @Composable
-private fun PresetCard(preset: Preset, canSend: Boolean, onApply: () -> Unit, onEdit: () -> Unit, menu: List<Pair<String, () -> Unit>>) {
+private fun PresetCard(preset: Preset, canSend: Boolean, onStore: () -> Unit, onApply: () -> Unit, onEdit: () -> Unit, menu: List<Pair<String, () -> Unit>>) {
     var open by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().padding(bottom = 10.dp), onClick = { open = !open }) {
@@ -188,6 +201,10 @@ private fun PresetCard(preset: Preset, canSend: Boolean, onApply: () -> Unit, on
                 if (preset.notes.isNotBlank()) Text(preset.notes, color = Palette.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp))
             }
             Spacer(Modifier.height(10.dp))
+            if (preset.slot != 0) {
+                PrimaryButton("Save to C${preset.slot}", enabled = canSend, onClick = onStore)
+                Spacer(Modifier.height(8.dp))
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GhostButton("Apply", Modifier.weight(1f), enabled = canSend, onClick = onApply)
                 GhostButton("Edit", Modifier.weight(1f), onClick = onEdit)

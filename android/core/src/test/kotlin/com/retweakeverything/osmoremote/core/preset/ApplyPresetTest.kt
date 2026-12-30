@@ -115,8 +115,23 @@ class ApplyPresetTest {
         mgr.applyPreset(preset("scramble")) {}
         assertTrue(mgr.saveCustomMode(2) {})
         assertEquals(setOf(2), fake.savedSlots)
-        assertEquals("saving a slot needs Bluetooth only", 1, fake.wifi.joins)
         assertEquals(2, mgr.status.value!!.customMode)
+        mgr.disconnect()
+    }
+
+    @Test fun aPresetIsSentAndStoredInOneGo() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; refusedCommands += 0x38 }
+        val mgr = connect(fake)
+        val results = mgr.applyPreset(preset("scramble"), store = true) {}
+        assertEquals("a refused setting does not stop it", listOf("Sharpness"), results.filterNot { it.ok }.map { it.name })
+        assertEquals("confirmed by the camera", results.last().detail)
+        assertEquals(setOf(2), fake.savedSlots)
+        assertEquals(1, fake.wifi.joins)
+        // Stored only after every setting was sent.
+        val save = fake.dumlReceived.indexOfFirst { it.cmdId == 0x8E && it.payload[2].toInt() == 0x2F }
+        assertTrue(save > fake.dumlReceived.indexOfLast { it.cmdSet == 0x02 && it.cmdId == 0x44 })
+        mgr.applyPreset(preset("dusk")) {}
+        assertEquals("Apply alone stores nothing", setOf(2), fake.savedSlots)
         mgr.disconnect()
     }
 
