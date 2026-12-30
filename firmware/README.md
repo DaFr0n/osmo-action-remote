@@ -96,7 +96,7 @@ camera). On 01.02.03.40 nothing wakes the camera.
 ## On a battery
 
 Powered without a USB host, the board offers a Bluetooth service of its own
-(`OsmoWake`). When you tap **Wake** the app looks for it, hands over the camera's
+(`CamWake`). When you tap **Wake** the app looks for it, hands over the camera's
 address, and the board broadcasts for four seconds. On a C3 SuperMini the blue
 LED is lit meanwhile. The first USB command turns this off until the next
 restart, so the USB route works as before.

@@ -27,7 +27,7 @@
 #include <NimBLEDevice.h>
 
 static const char* FW_VERSION = "5";
-static const char* RELAY_NAME = "OsmoWake";
+static const char* RELAY_NAME = "CamWake";  // without "Osmo": that is how the app recognises cameras
 static const NimBLEUUID RELAY_SERVICE("6f736d6f-0001-4b57-8a11-0c3a5e1b7d20");
 static const NimBLEUUID RELAY_WAKE("6f736d6f-0002-4b57-8a11-0c3a5e1b7d20");
 #if CONFIG_IDF_TARGET_ESP32C3
