@@ -60,6 +60,19 @@ jobs:
           if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::OSMO_KEYSTORE_BASE64 secret is not set"; exit 1; fi
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
 
+      # Fails here with a clear message instead of deep inside the build.
+      - name: Check signing secrets
+        env:
+          STORE_PASSWORD: ${{ secrets.OSMO_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.OSMO_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.OSMO_KEY_PASSWORD }}
+        run: |
+          for n in STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [ -n "${!n}" ] || { echo "::error::the secret for $n is not set"; exit 1; }
+          done
+          keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass:env STORE_PASSWORD -alias "$KEY_ALIAS" > /dev/null \
+            || { echo "::error::the key, its password or its alias do not match"; exit 1; }
+
       - name: Test and build signed APK
         working-directory: android
         env:
@@ -103,4 +116,6 @@ jobs:
           firmware-dist/osmo-bridge-esp32c3.bin
           firmware-dist/osmo-bridge-esp32s3.bin
           firmware-dist/SHA256SUMS
+          case/esp32-c3-supermini-case.3mf
+          case/esp32-c3-supermini-case.step
           --title "$GITHUB_REF_NAME" --notes-file release-notes.md --generate-notes
