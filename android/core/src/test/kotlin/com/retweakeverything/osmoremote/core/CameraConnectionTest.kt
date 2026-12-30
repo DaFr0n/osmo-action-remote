@@ -233,6 +233,25 @@ class CameraConnectionTest {
         mgr.disconnect()
     }
 
+    /** The relay went out of range while the camera slept: reconnecting fails until it wakes. */
+    @Test fun wakeWorksWhileReconnecting() = runTest {
+        val fake = FakeCameraTransport(backgroundScope)
+        val t = object : CameraTransport by fake {
+            override suspend fun connect(device: CameraDevice) { if (fake.sleeping) throw TransportException("connect failed"); fake.connect(device) }
+        }
+        val mgr = CameraConnectionManager({ FakeRoute({ t }, wakes = { fake.sleeping = false }) }, InMemoryPairingStore(), backgroundScope)
+        mgr.connect(device)
+        withTimeout(5_000) { mgr.ready.first { it } }
+        mgr.sleep()
+        withTimeout(2_000) { mgr.status.first { it?.sleeping == true } }
+        fake.dropLink()
+        withTimeout(5_000) { mgr.state.first { it is ConnectionState.Reconnecting } }
+        mgr.wake()
+        assertTrue(mgr.state.value is ConnectionState.Ready)
+        assertEquals(false, mgr.status.value!!.sleeping)
+        mgr.disconnect()
+    }
+
     @Test fun wakeIsANoOpWhenAwake() = runTest {
         val fake = FakeCameraTransport(backgroundScope)
         val route = FakeRoute({ fake })

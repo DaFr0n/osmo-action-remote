@@ -113,7 +113,8 @@ feature behaves the same on both routes.
    Android flasher app over USB OTG, or `esptool`. The app links to the
    download and the instructions from the Connect screen.
 3. **Power it from a battery or power bank**, or plug it into the phone. On a
-   battery the app reaches it over Bluetooth and uses it for Sleep and Wake. With **Phone Bluetooth** on the Connect screen
+   battery the app reaches it over Bluetooth and uses it for Sleep and Wake. Choose **ESP32 on battery** to
+   also wake a camera that was put to sleep with its own button. With **Phone Bluetooth** on the Connect screen
    the app uses it for those two only, which keeps presets working. Choose **ESP32 on
    USB** to send everything through it, and pair once on the camera.
 4. **Update the camera firmware** to 01.04.08.10 or later if it is older

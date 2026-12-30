@@ -72,9 +72,11 @@ class BleSerialLink(private val context: Context, private val logger: Logger) : 
 
     override suspend fun open() {
         if (_open.value) return
+        if (board == null) find()
         val device = board ?: throw TransportException("No ESP32 in range")
         // The first connection attempt to a Bluetooth device fails now and then.
         val problem = tryOpen(device)?.let { logger.log("esp32: $it, trying once more"); delay(RETRY_MS); tryOpen(device) }
+        if (problem != null) board = null // look for it again next time
         if (problem != null) throw TransportException("ESP32: $problem")
     }
 
@@ -137,6 +139,7 @@ class BleSerialLink(private val context: Context, private val logger: Logger) : 
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) c.value?.let { _incoming.tryEmit(it.copyOf()) }
             }
         }
+        gatt?.close() // left over when the board went away
         mtu = 23
         val g = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE) ?: return "could not connect"
         gatt = g

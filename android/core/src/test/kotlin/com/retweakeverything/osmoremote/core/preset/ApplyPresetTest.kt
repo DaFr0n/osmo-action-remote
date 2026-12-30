@@ -7,6 +7,8 @@ import com.retweakeverything.osmoremote.core.CommandException
 import com.retweakeverything.osmoremote.core.FakeCameraTransport
 import com.retweakeverything.osmoremote.core.FakeRoute
 import com.retweakeverything.osmoremote.core.InMemoryPairingStore
+import com.retweakeverything.osmoremote.core.LinkState
+import com.retweakeverything.osmoremote.core.bridge.SplitTransport
 import com.retweakeverything.osmoremote.core.NotApprovedException
 import com.retweakeverything.osmoremote.protocol.CameraMode
 import com.retweakeverything.osmoremote.protocol.toHex
@@ -39,6 +41,21 @@ class ApplyPresetTest {
             assertEquals("${p.name}: $failed", 0, failed.size)
             assertEquals(emptyList<String>(), p.mismatches(mgr.status.value!!))
         }
+        mgr.disconnect()
+    }
+
+    @Test fun presetsGoThroughThePhoneWhileAnEsp32HoldsTheCamera() = runTest {
+        val esp = FakeCameraTransport(backgroundScope)
+        val phone = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = CameraConnectionManager({ FakeRoute({ SplitTransport(esp, phone) }, network = phone.wifi) }, InMemoryPairingStore(), backgroundScope, linkSettleMs = 200)
+        mgr.connect(CameraDevice("AA:BB:CC:DD:EE:FF", "OsmoAction4"))
+        withTimeout(5_000) { mgr.ready.first { it } }
+        withTimeout(2_000) { mgr.status.first { it != null } }
+        val failed = mgr.applyPreset(preset("everyday")) {}.filterNot { it.ok }
+        assertEquals("$failed", 0, failed.size)
+        assertEquals(0, phone.received.size)
+        assertEquals(0, esp.dumlReceived.size)
+        assertTrue("the ESP32 is the last remote again", esp.linkState.value is LinkState.Connected && phone.linkState.value is LinkState.Disconnected)
         mgr.disconnect()
     }
 

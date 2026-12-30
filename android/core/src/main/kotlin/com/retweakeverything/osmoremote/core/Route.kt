@@ -12,8 +12,11 @@ interface CameraWaker {
  * route is active.
  */
 interface CameraRoute {
-    /** Stable id, also used to keep pairings per route (each has its own Bluetooth identity). */
+    /** Stable id. */
     val id: String
+
+    /** Which Bluetooth identity the camera sees; pairings are kept per identity. */
+    val pairingId: String get() = id
     val scanner: CameraScanner
     val waker: CameraWaker
 
@@ -40,7 +43,7 @@ class RoutePairingStore(
     private val inner: PairingStore,
     private val route: () -> CameraRoute,
 ) : PairingStore {
-    private fun key(address: String) = "${route().id}|$address"
+    private fun key(address: String) = "${route().pairingId}|$address"
 
     override fun isPaired(address: String): Boolean = inner.isPaired(key(address))
     override fun markPaired(device: CameraDevice) = inner.markPaired(device.copy(address = key(device.address)))
@@ -48,7 +51,7 @@ class RoutePairingStore(
 
     override fun lastDevice(): CameraDevice? {
         val d = inner.lastDevice() ?: return null
-        val prefix = "${route().id}|"
+        val prefix = "${route().pairingId}|"
         return if (d.address.startsWith(prefix)) d.copy(address = d.address.removePrefix(prefix)) else null
     }
 }

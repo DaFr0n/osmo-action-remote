@@ -12,6 +12,8 @@ import com.retweakeverything.osmoremote.core.CameraConnectionManager
 import com.retweakeverything.osmoremote.core.RoutePairingStore
 import com.retweakeverything.osmoremote.core.bridge.BridgeClient
 import com.retweakeverything.osmoremote.core.bridge.BridgeRoute
+import com.retweakeverything.osmoremote.core.bridge.BatteryRoute
+import com.retweakeverything.osmoremote.ble.BleCameraTransport
 import com.retweakeverything.osmoremote.core.Logger
 import com.retweakeverything.osmoremote.core.workflow.WorkflowRunner
 import com.retweakeverything.osmoremote.data.PrefsPairingStore
@@ -67,6 +69,12 @@ class AppContainer(app: Application) {
                 },
                 label = "Phone Bluetooth",
                 description = "The phone talks to the camera directly.",
+                needsPhoneBluetooth = true,
+            ),
+            RouteOption(
+                BatteryRoute(airBridge, PhoneWifi(app, logger)) { BleCameraTransport(app, logger) },
+                label = "ESP32 on battery",
+                description = "The app can wake the camera however it went to sleep. Keep the ESP32 powered and near both; its blue light blinks when it is ready. The phone steps in for presets.",
                 needsPhoneBluetooth = true,
             ),
             RouteOption(

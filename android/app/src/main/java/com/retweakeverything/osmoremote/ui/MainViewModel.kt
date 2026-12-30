@@ -20,6 +20,7 @@ import com.retweakeverything.osmoremote.protocol.CameraMode
 import com.retweakeverything.osmoremote.protocol.CaptureState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -125,7 +126,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     /** Switching routes drops the current link; the next scan uses the new route. */
     fun selectRoute(id: String) = viewModelScope.launch {
         if (route.value.route.id == id) return@launch
-        stopScan()
+        scanJob?.cancelAndJoin()
         if (c.runner.isRunning) c.runner.stop()
         c.connection.disconnect()
         c.routes.select(id)

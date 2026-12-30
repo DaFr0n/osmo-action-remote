@@ -63,7 +63,7 @@ class CameraConnectionManager(
     private val reconnectDelaysMs: List<Long> = listOf(1_000, 2_000, 5_000, 10_000),
     private val codeGenerator: () -> Int = { Random.nextInt(1000, 10000) },
     private val logger: Logger = Logger.NONE,
-    private val wakeConfirmMs: Long = 10_000,
+    private val wakeConfirmMs: Long = 20_000,
     /** How long to keep retrying a command the camera refuses because it is busy. */
     private val busyRetryMs: Long = 6_000,
     /**
@@ -114,6 +114,7 @@ class CameraConnectionManager(
         job?.cancelAndJoin()
         job = null
         teardown()
+        runCatching { route().release() }
         _status.value = null
         _state.value = ConnectionState.Idle
     }
@@ -759,8 +760,16 @@ class CameraConnectionManager(
             // Our own link comes back once the user presses the power button.
             connect(device)
             throw CommandException("ESP32 not found. Check that it has power, or press the camera's power button")
-        } else {
+        } else if (_state.value is ConnectionState.Ready) {
             route().waker.wake(device)
+        } else {
+            // Reconnecting to a sleeping camera cannot work and keeps the radio busy.
+            leaveOwnLink(device)
+            try {
+                route().waker.wake(device)
+            } finally {
+                if (restoreAfterAppLink) connect(device)
+            }
         }
         // The camera answers on the same link (or after a reconnect) with an awake status push.
         withTimeoutOrNull(if (helper != null) wakeConfirmMs + RECONNECT_MS else wakeConfirmMs) { status.first { it != null && !it.sleeping } }

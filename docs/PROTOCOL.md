@@ -217,6 +217,12 @@ lost power, it still woke the camera once powered again. So what counts is which
 remote the camera was last linked to. The app therefore has the ESP32 connect and
 put the camera to sleep.
 
+Sleeping with the camera's own button is no different: the link stays up and the
+status push reports power mode `03`. If the phone was the last remote, the ESP32
+cannot take over any more, because a sleeping camera does not accept new
+connections (seen twice). The "ESP32 on battery" route avoids that by keeping the
+ESP32 linked all the time, with the phone stepping in for DUML settings only.
+
 ### Not a wake method
 
 - `0x00/0x1A` with `00` over the link while asleep: no reply.

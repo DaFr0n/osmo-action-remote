@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -108,9 +110,10 @@ fun ConnectScreen(
 }
 
 /** Choose how commands reach the camera. Everything else in the app is the same for both. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoutePicker(options: List<RouteOption>, current: RouteOption, onSelect: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { o ->
             val selected = o.route.id == current.route.id
             FilterChip(

@@ -172,12 +172,23 @@ class BridgeClient(
     /** Wake advertisement from the ESP32's public address. The firmware builds the same payload as [com.retweakeverything.osmoremote.protocol.WakeAdvert]. */
     suspend fun wake(cameraAddress: String, durationMs: Long) {
         val id = cameraAddress.replace(":", "").lowercase()
-        request("WAKE $id $durationMs public", listOf("WAKE_DONE"), durationMs + 5_000)
+        coroutineScope {
+            // The camera drops its link as it wakes. Hanging up before that made the next connection slow.
+            val dropped = async(start = CoroutineStart.UNDISPATCHED) { _lines.first { it.startsWith("LINK_DOWN") } }
+            try {
+                // Longer than a connection attempt, which may still be running.
+                request("WAKE $id $durationMs public", listOf("WAKE_DONE"), durationMs + 12_000)
+                withTimeoutOrNull(WAKE_DROP_MS) { dropped.await() }
+            } finally {
+                dropped.cancel()
+            }
+        }
     }
 
     private companion object {
         const val MAX_LINE = 4_096
         const val CONNECT_TIMEOUT_MS = 20_000L
+        const val WAKE_DROP_MS = 2_000L
 
         fun hexToBytes(s: String): ByteArray {
             val t = s.trim()
