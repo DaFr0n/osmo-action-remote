@@ -66,4 +66,11 @@ class DumlTest {
         assertEquals(Shutter(20, 0, false), Shutter.parse("20s"))
         for (bad in listOf("20", "1/0", "1/240s", "40s", "fast")) assertNull(bad, Shutter.parse(bad))
     }
+
+    @Test fun storedSlotsAreReadFromARealAction4() {
+        val before = "000100010301ff00010302ff00010303ff00010304ff00010305ff00".hexToBytes()
+        val after = "00010101030101010209010100050000000100090201000406011000067c150b02010305050103010000010302ff00010303ff00010304ff00010305ff00".hexToBytes()
+        assertEquals(listOf(false, false), listOf(1, 2).map { DumlCommands.slotFilled(before, it) })
+        assertEquals(listOf(true, false), listOf(1, 2).map { DumlCommands.slotFilled(after, it) })
+    }
 }

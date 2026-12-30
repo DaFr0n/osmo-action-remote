@@ -34,7 +34,7 @@ class PresetTest {
         val rows = preset(5).rows().toMap()
         assertEquals("20s", rows["Shutter"])
         assertEquals("Unlimited", rows["Duration"])
-        assertTrue("EV" !in rows && "Sharpness" !in rows)
+        assertTrue("EV" !in rows && "Stabilisation" !in rows)
     }
 
     @Test fun presetsSurviveSaving() {

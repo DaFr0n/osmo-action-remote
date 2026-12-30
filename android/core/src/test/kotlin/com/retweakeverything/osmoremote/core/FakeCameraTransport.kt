@@ -92,7 +92,9 @@ class FakeCameraTransport(
     var appLinksOpened = 0
     var refuseAppLinks = 0
     var needsApproval = false
-    val params = mutableMapOf(0x00 to 0, 0x08 to 0, 0x09 to 2, 0x0F to 7, 0x34 to 0)
+    val params = mutableMapOf(0x00 to 0, 0x08 to 0, 0x09 to 2, 0x0F to 7, 0x33 to 0, 0x34 to 0)
+    private var sharpness = 0
+    private var denoise = 0
     var evBusy = 0
     var clockWorks = true
     private var clock = byteArrayOf(0xEA.toByte(), 0x07, 1, 1, 0, 0, 0)
@@ -183,6 +185,11 @@ class FakeCameraTransport(
         }
     }
 
+    private fun named(name: String, value: ByteArray): ByteArray {
+        val head = ByteArray(15).also { it[0] = 2; it[1] = 6; it[13] = name.length.toByte() }
+        return head + name.toByteArray() + ByteArray(8).also { it[6] = value.size.toByte() } + value
+    }
+
     private fun answerDuml(f: DumlFrame, emit: (ByteArray) -> Unit) {
         dumlReceived += f
         if (f.isResponse) return
@@ -204,6 +211,12 @@ class FakeCameraTransport(
             f.cmdId in refusedCommands -> answer(0xE0)
             f.cmdId == 0x42 -> answer(0xE1) // already Normal, seen on an Action 4
             f.cmdId == 0x2E && evBusy-- > 0 -> answer(0xE1)
+            // Seen on an Action 4: Image adjustment on Default only takes 0.
+            (f.cmdId == 0x38 || f.cmdId == 0x44) && b[0] != 0 && params[0x33] != 1 -> answer(0xE3)
+            f.cmdId == 0x38 -> { sharpness = b[0]; answer(0) }
+            f.cmdId == 0x44 -> { denoise = b[0]; answer(0) }
+            f.cmdId == 0x39 -> answer(0, sharpness)
+            f.cmdId == 0x45 -> answer(0, denoise)
             f.cmdId == 0x54 -> { if (clockWorks) clock = f.payload.copyOf(7); answer(0) }
             f.cmdId == 0x55 -> emit(f.reply(byteArrayOf(0) + clock + byteArrayOf(0, 0)).encode())
             f.cmdId == 0x8E -> {
@@ -211,7 +224,11 @@ class FakeCameraTransport(
                 val known = params[pid]
                 when {
                     b[0] == 1 && pid == 0x2F -> {
-                        if (b[6] == 0) savedSlots += b[5]
+                        if (b[6] == 0) {
+                            savedSlots += b[5]
+                            val list = "000101" + (1..5).joinToString("") { if (it in savedSlots) "01030${it}01010209" else "01030${it}ff00" }
+                            emit(DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, named("cam_custom_mode_params", list.hexToBytes())).encode())
+                        }
                         if (b[6] == 3) { if (b[5] !in savedSlots) return answer(0xDF); customMode = b[5] }
                         answer(0)
                     }

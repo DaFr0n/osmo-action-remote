@@ -248,7 +248,7 @@ class CameraConnectionManager(
 
     override suspend fun setMode(mode: CameraMode) {
         ack { Commands.modeSwitch(it.next(), mode, it.deviceId) }
-        awaitStatus(4_000) { it.modeCode == mode.code }
+        awaitStatus(4_000) { it.modeCode == mode.code && it.customMode == 0 }
     }
 
     override suspend fun highlight() {
@@ -394,24 +394,50 @@ class CameraConnectionManager(
         val results = withAppLink(prompt, overWifi = true) { d ->
             buildList {
                 addAll(PresetApplier(d).apply(preset))
-                if (store) storeSlot(d, preset.slot).let { add(SettingResult(saving, it == null, it ?: "accepted, check it on the camera")) }
+                if (store) {
+                    val problem = storeSlot(d, preset.slot)
+                    val listed = d.reported(SLOT_LIST)?.let { DumlCommands.slotFilled(it, preset.slot) } == true
+                    add(SettingResult(saving, problem == null, problem ?: if (listed) CONFIRMED else "accepted, check it on the camera"))
+                    // The slot is loaded now, so this shows what it really holds.
+                    if (problem == null && any { it.name == "Sharpness" && it.ok }) {
+                        val kept = d.request(DumlCommands.getSharpness(), attempts = 1)?.takeIf { it.size >= 2 && it[0].toInt() == 0 }?.get(1)?.toInt()
+                        if (kept != null && kept != preset.sharpness) add(SettingResult("Sharpness in C${preset.slot}", false, "the slot holds $kept"))
+                    }
+                }
                 if (clock != null) sendClock(d, clock).let { add(SettingResult("Date and time", it == null, it ?: "set from this phone")) }
             }
         }
         if (!store || status.value?.customMode != preset.slot) return results
-        return results.map { if (it.name == saving && it.ok) it.copy(detail = "confirmed by the camera") else it }
+        return results.map { if (it.name == saving && it.ok) it.copy(detail = CONFIRMED) else it }
+    }
+
+    /**
+     * Sends and stores every preset that has a slot, one after the other. A
+     * preset that fails does not stop the rest, unless the camera is gone.
+     */
+    suspend fun storeAll(presets: List<Preset>, clock: CameraClock? = null, progress: (Preset) -> Unit = {}, prompt: (String) -> Unit): List<Pair<Preset, List<SettingResult>>> = buildList {
+        for (p in presets.filter { it.slot in 1..5 }.distinctBy { it.slot }.sortedBy { it.slot }) {
+            progress(p)
+            val results = try {
+                applyPreset(p, clock.takeIf { isEmpty() }, store = true, prompt)
+            } catch (e: CommandException) {
+                listOf(SettingResult("Save to C${p.slot}", false, e.message ?: "failed"))
+            }
+            add(p to results)
+            if (!ready.value) break
+        }
     }
 
     /** Stores the current settings in C[slot], then loads it so the camera's status shows it. Null on success, otherwise the reason. */
     private suspend fun storeSlot(d: SettingsChannel, slot: Int): String? {
-        // Only for the log: an Action 6 lists its stored slots here, and the list grows with each one.
-        d.request(DumlCommands.subscribe("cam_custom_mode_params", SLOT_LIST_ID), attempts = 1, timeoutMs = 500)
+        d.request(DumlCommands.subscribe(SLOT_LIST, SLOT_LIST_ID), attempts = 1, timeoutMs = 500)
         val reply = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_SAVE), attempts = 1, timeoutMs = 4_000)
             ?: return "the camera did not answer; check C$slot on the camera"
         val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
         if (code != 0) return DumlCommands.refusal(code)
-        delay(SLOT_SETTLE_MS)
+        delay(SLOT_SETTLE_MS) // the new list follows within a second
         d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_LOAD), attempts = 1)
+        delay(SLOT_SETTLE_MS)
         return null
     }
 
@@ -501,6 +527,8 @@ class CameraConnectionManager(
         )
         const val SLOT_SAVE = 0
         const val SLOT_LIST_ID = 0x6B00
+        const val SLOT_LIST = "cam_custom_mode_params"
+        const val CONFIRMED = "confirmed by the camera"
         const val SLOT_SETTLE_MS = 1_000L
         const val SLOT_LOAD = 3
         const val MAX_QS_STEPS = 16

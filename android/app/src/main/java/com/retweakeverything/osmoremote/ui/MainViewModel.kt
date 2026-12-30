@@ -182,6 +182,17 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
 
     fun dismissReport() { _report.value = null }
 
+    /** Results of saving every preset, until dismissed. */
+    private val _allReport = MutableStateFlow<List<ApplyReport>?>(null)
+    val allReport: StateFlow<List<ApplyReport>?> = _allReport
+    fun dismissAllReport() { _allReport.value = null }
+
+    fun saveAllToCamera() = settingsCommand("Saving all presets") {
+        val all = c.connection.storeAll(presets.value, phoneClock().takeIf { _autoClock.value }, progress = { say("Saving C${it.slot} ${it.name}…") }, prompt = prompt)
+        if (all.any { (_, r) -> r.any { it.name == "Date and time" && it.ok } }) clockWasSet()
+        _allReport.value = all.map { (p, r) -> ApplyReport(p, r, stored = r.any { it.name.startsWith("Save to C") && it.ok }) }
+    }
+
     fun saveToSlot(slot: Int) = settingsCommand("Saving to C$slot") {
         val confirmed = c.connection.saveCustomMode(slot, prompt)
         say(if (confirmed) "Saved to C$slot on the camera" else "The camera accepted it, but C$slot is not confirmed. Check it on the camera.")

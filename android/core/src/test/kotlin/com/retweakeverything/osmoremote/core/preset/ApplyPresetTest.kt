@@ -135,6 +135,27 @@ class ApplyPresetTest {
         mgr.disconnect()
     }
 
+    @Test fun allPresetsAreStoredWithCustomImageAdjustment() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        val all = mgr.storeAll(DefaultPresets.all) {}
+        assertEquals(listOf(1, 2, 3, 4, 5), all.map { it.first.slot })
+        assertEquals(emptyList<String>(), all.flatMap { (p, r) -> r.filterNot { it.ok }.map { "${p.name}: ${it.name} ${it.detail}" } })
+        assertEquals(setOf(1, 2, 3, 4, 5), fake.savedSlots)
+        // Custom comes before the first value that needs it.
+        val custom = fake.dumlReceived.indexOfFirst { it.cmdId == 0x8E && it.payload[0].toInt() == 1 && it.payload[2].toInt() == 0x33 }
+        assertTrue(custom in 0 until fake.dumlReceived.indexOfFirst { it.cmdSet == 0x02 && it.cmdId == 0x38 })
+        mgr.disconnect()
+    }
+
+    @Test fun aModeWithoutImageAdjustmentIsNotAnError() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; params.remove(0x33) }
+        val mgr = connect(fake)
+        assertEquals(emptyList<String>(), mgr.applyPreset(preset("sunset")) {}.filterNot { it.ok }.map { it.name })
+        assertTrue(fake.dumlReceived.none { it.cmdSet == 0x02 && it.cmdId == 0x38 })
+        mgr.disconnect()
+    }
+
     @Test fun aSilentCameraGivesAClearError() = runTest {
         val mgr = connect(FakeCameraTransport(backgroundScope))
         try {

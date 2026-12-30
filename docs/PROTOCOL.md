@@ -120,7 +120,7 @@ sequenced packets on UDP 9004 (`Datalink`, `UdpPacket`). Storing a custom mode i
 a `02/8E` parameter and stays on Bluetooth.
 
 Over Wi-Fi an Action 4 accepted every setting in the five default presets except:
-sharpness -1 and noise reduction +1 (`E3`; 0 is accepted), Ultra Wide in timelapse
+sharpness -1 and noise reduction +1 while Image Adjustment is on Default (`E3`), Ultra Wide in timelapse
 (`E3`), photo size `04` (`E3`), EV once in timelapse and colour when already Normal (`E1`), and `00/6A`
 (`E0`). White balance (`cam_image_effect`) matched what was sent. `02/55` reads the clock
 back, but `02/54` is not proven to change it: after `00`, the camera still read 1 to
@@ -135,7 +135,8 @@ it, reads it again afterwards, and skips parameters the camera does not report.
 | Stabilisation, FOV | pid `0008`, `0009` | same codes as status; `00` Ultra Wide, `01` Wide, `02` Standard |
 | Max ISO | pid `000F` | `04` = 800, each step doubles |
 | Slowest auto shutter | pid `0034` | `01`-`05` = 1/100 to 1/1600 |
-| Custom mode | pid `002F` | slot, then `00` save current settings, `03` load or `02` delete. Seen on an Action 6, not yet tried on an Action 4 |
+| Custom mode | pid `002F` | slot, then `00` save current settings, `03` load or `02` delete. An Action 4 accepts save and load, and `cam_custom_mode_params` then lists the slot: an empty one reads `01 03 <slot> FF 00` |
+| Image adjustment | pid `0033` | `00` Default, `01` Custom, on an Action 4. On Default it refuses sharpness and noise reduction other than 0 with `E3` |
 | Format | `02/18` | resolution, fps, `00 00 00` |
 | Exposure mode | `02/1E` | `01 00` auto, `04 00` manual |
 | Shutter | `02/28` | `01`, whole:2 (bit 15 = reciprocal), decimals, `00 00 40` |

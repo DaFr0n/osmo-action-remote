@@ -25,6 +25,8 @@ object DumlCommands {
         const val FOV = 0x0009
         const val ISO_LIMIT = 0x000F
         const val CUSTOM_MODE = 0x002F
+        /** Image adjustment on an Action 4: 0 Default, 1 Custom. Only Custom accepts sharpness and noise reduction other than 0. */
+        const val IMAGE_ADJUSTMENT = 0x0033
         const val SHUTTER_LIMIT = 0x0034
     }
 
@@ -136,6 +138,15 @@ object DumlCommands {
     // ---- finding out what a camera supports ----
     fun getSharpness() = camera(0x39)
     fun getNoiseReduction() = camera(0x45)
+
+    /**
+     * Whether C[slot] holds something, from a `cam_custom_mode_params` value.
+     * An empty slot is listed as `01 03 <slot> FF 00`.
+     */
+    fun slotFilled(list: ByteArray, slot: Int): Boolean {
+        val empty = byteArrayOf(1, 3, slot.toByte(), 0xFF.toByte(), 0)
+        return list.size > 3 && (0..list.size - empty.size).none { i -> empty.indices.all { list[i + it] == empty[it] } }
+    }
 
     /** Name and content of a `00/99` message, or null for other kinds. */
     fun namedValue(p: ByteArray): Pair<String, ByteArray>? {

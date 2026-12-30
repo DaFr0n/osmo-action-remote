@@ -57,7 +57,7 @@ class PresetApplier(private val channel: SettingsChannel) {
             if (video) p.shutterLimit?.let { param("Slowest shutter", Param.SHUTTER_LIMIT, it, names = SettingLabels.shutterLimits) }
         }
         p.kelvin?.let { command("White balance", if (it == 0) "Auto" else "${it}K", DumlCommands.whiteBalance(it)) }
-        if (video) {
+        if (p.mode != CameraMode.PHOTO && (p.sharpness != null || p.noiseReduction != null) && customAdjustment(required = video)) {
             p.sharpness?.let { command("Sharpness", "$it", DumlCommands.sharpness(it)) }
             p.noiseReduction?.let { command("Noise reduction", "$it", DumlCommands.noiseReduction(it)) }
         }
@@ -108,6 +108,19 @@ class PresetApplier(private val channel: SettingsChannel) {
         val now = channel.reported("cam_image_effect")?.getOrNull(2)?.toInt()?.and(0xFF)
         if (now == 0x00 || now == 0x3F) results += SettingResult("Colour", true, "Normal, already set")
         else command("Colour", "Normal", DumlCommands.colour(0x3F), DumlCommands.colour(0x00))
+    }
+
+    /**
+     * On Default an Action 4 refuses every sharpness and noise reduction except 0.
+     * Returns false where the mode has no such setting, which only matters when [required].
+     */
+    private suspend fun customAdjustment(required: Boolean): Boolean {
+        if (!required && ask(DumlCommands.getParam(Param.IMAGE_ADJUSTMENT))?.let { DumlCommands.paramValue(it, Param.IMAGE_ADJUSTMENT) }?.size != 1) {
+            results += SettingResult("Image adjustment", true, "not available in this mode, left out")
+            return false
+        }
+        param("Image adjustment", Param.IMAGE_ADJUSTMENT, 1, names = mapOf(0 to "Default", 1 to "Custom"))
+        return true
     }
 
     private suspend fun param(name: String, pid: Int, value: Int, fallback: Int? = null, names: Map<Int, String> = mapOf(0 to "Off", 1 to "On")) {

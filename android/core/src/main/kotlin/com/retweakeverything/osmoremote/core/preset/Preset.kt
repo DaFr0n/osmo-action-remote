@@ -130,7 +130,7 @@ fun Preset.rows(): List<Pair<String, String>> = buildList {
         if (video) row("Slowest shutter", shutterLimit?.let { SettingLabels.shutterLimits.name(it) })
     }
     row("White balance", kelvin?.let { if (it == 0) "Auto" else "${it}K" })
-    if (video) {
+    if (mode != CameraMode.PHOTO) {
         row("Sharpness", sharpness?.toString())
         row("Noise reduction", noiseReduction?.toString())
     }
@@ -160,11 +160,11 @@ object DefaultPresets {
         ),
         Preset(
             "sunset", "Sunset", CameraMode.TIMELAPSE, slot = 4, resolution = 16, fps = 3, fov = 1,
-            evThirds = -2, isoMax = 800, kelvin = 5500, intervalTenths = 30, durationSeconds = 3600,
+            evThirds = -2, isoMax = 800, kelvin = 5500, sharpness = -1, noiseReduction = 0, intervalTenths = 30, durationSeconds = 3600,
         ),
         Preset(
             "astro", "Astro", CameraMode.TIMELAPSE, slot = 5, resolution = 16, fps = 3, fov = 0,
-            manual = true, shutter = "20s", iso = 3200, kelvin = 4000, intervalTenths = 250, durationSeconds = 0,
+            manual = true, shutter = "20s", iso = 3200, kelvin = 4000, sharpness = -1, noiseReduction = 0, intervalTenths = 250, durationSeconds = 0,
             notes = "ISO 800 with a bright moon. Use a USB power bank overnight.",
         ),
         Preset(

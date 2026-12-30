@@ -53,6 +53,8 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
     val latest by vm.status.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val report by vm.report.collectAsStateWithLifecycle()
+    val allReport by vm.allReport.collectAsStateWithLifecycle()
+    var confirmAll by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var confirmSave by remember { mutableStateOf<Int?>(null) }
     var confirmStore by remember { mutableStateOf<Preset?>(null) }
@@ -77,6 +79,11 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
             }
         }
 
+        val slots = presets.map { it.slot }.filter { it != 0 }.distinct().sorted()
+        if (slots.isNotEmpty()) {
+            PrimaryButton("Save all to the camera", enabled = canSend) { confirmAll = true }
+            Spacer(Modifier.height(12.dp))
+        }
         presets.forEach { preset ->
             PresetCard(
                 preset, canSend,
@@ -112,6 +119,31 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
             dismissButton = { TextButton(onClick = { confirmSave = null }) { Text("Cancel") } },
         )
     }
+    allReport?.let { all ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissAllReport() },
+            title = { Text("${all.count { it.stored }} of ${all.size} presets saved") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    all.forEach { r ->
+                        Text(
+                            "${if (r.stored) "✓" else "✗"} C${r.preset.slot} ${r.preset.name}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            color = if (r.stored) Palette.text else Palette.warn, modifier = Modifier.padding(top = 6.dp),
+                        )
+                        r.results.filterNot { it.ok }.forEach { Text("✗ ${it.name}: ${it.detail}", color = Palette.warn, fontSize = 13.sp, lineHeight = 18.sp) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.dismissAllReport() }) { Text("Close") } },
+        )
+    }
+    if (confirmAll) AlertDialog(
+        onDismissRequest = { confirmAll = false },
+        title = { Text("Save all presets to the camera?") },
+        text = { Text("This replaces what the camera has in ${presets.map { it.slot }.filter { it != 0 }.distinct().sorted().joinToString(", ") { "C$it" }}. It takes a few minutes. Keep the app open and the camera on.") },
+        confirmButton = { TextButton(onClick = { confirmAll = false; vm.saveAllToCamera() }) { Text("Save all") } },
+        dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Cancel") } },
+    )
     confirmStore?.let { p ->
         AlertDialog(
             onDismissRequest = { confirmStore = null },
@@ -202,7 +234,7 @@ private fun PresetCard(preset: Preset, canSend: Boolean, onStore: () -> Unit, on
             }
             Spacer(Modifier.height(10.dp))
             if (preset.slot != 0) {
-                PrimaryButton("Save to C${preset.slot}", enabled = canSend, onClick = onStore)
+                GhostButton("Save to C${preset.slot}", Modifier.fillMaxWidth(), enabled = canSend, onClick = onStore)
                 Spacer(Modifier.height(8.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -274,7 +306,7 @@ fun PresetEditorScreen(initial: Preset, onSave: (Preset) -> Unit, onClose: () ->
 
         SectionLabel("Image")
         CodeChoice("White balance", draft.kelvin, kelvins) { draft = draft.copy(kelvin = it) }
-        if (video) {
+        if (video || timelapse) {
             CodeChoice("Sharpness", draft.sharpness, SettingLabels.adjust) { draft = draft.copy(sharpness = it) }
             CodeChoice("Noise reduction", draft.noiseReduction, SettingLabels.adjust.filterKeys { it < 2 }) { draft = draft.copy(noiseReduction = it) }
         }
