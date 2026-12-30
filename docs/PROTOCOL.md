@@ -122,8 +122,10 @@ a `02/8E` parameter and stays on Bluetooth.
 Over Wi-Fi an Action 4 accepted every setting in the five default presets except:
 sharpness -1 and noise reduction +1 (`E3`; 0 is accepted), Ultra Wide in timelapse
 (`E3`), EV once in timelapse and colour when already Normal (`E1`), and `00/6A`
-(`E0`). `02/55` reads the clock back; it and white balance (`cam_image_effect`)
-matched what was sent. The commands were captured on other Osmo cameras,
+(`E0`). White balance (`cam_image_effect`) matched what was sent. `02/55` reads the clock
+back, but `02/54` is not proven to change it: after `00`, the camera still read 1 to
+2 s behind the time sent, the same lag each time, as if the clock was already right
+and the command had no effect. Test by setting a wrong time on the camera first. The commands were captured on other Osmo cameras,
 mainly an Action 6. The app reads a parameter before writing
 it, reads it again afterwards, and skips parameters the camera does not report.
 
