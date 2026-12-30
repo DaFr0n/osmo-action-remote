@@ -148,6 +148,27 @@ class ApplyPresetTest {
         mgr.disconnect()
     }
 
+    @Test fun aSlotInUseIsReplaced() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        repeat(2) {
+            val failed = mgr.applyPreset(preset("everyday"), store = true) {}.filterNot { it.ok }
+            assertEquals(emptyList<SettingResult>(), failed)
+        }
+        fun operations() = fake.dumlReceived.filter { it.cmdId == 0x8E && it.payload[2].toInt() == 0x2F }.map { it.payload[6].toInt() }
+        assertEquals("save and load, then refused, delete, save, load", listOf(0, 3, 0, 2, 0, 3), operations())
+        assertEquals(setOf(1), fake.savedSlots)
+        mgr.disconnect()
+    }
+
+    @Test fun aSlotThatForgetsASettingIsReported() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; slotsForgetSharpness = true }
+        val mgr = connect(fake)
+        val failed = mgr.storeAll(DefaultPresets.all) {}.first { it.first.slot == 1 }.second.filterNot { it.ok }
+        assertTrue("$failed", failed.any { it.name == "C1 kept another value" && it.detail.startsWith("Sharpness") })
+        mgr.disconnect()
+    }
+
     @Test fun aModeWithoutImageAdjustmentIsNotAnError() = runTest {
         val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; params.remove(0x33) }
         val mgr = connect(fake)

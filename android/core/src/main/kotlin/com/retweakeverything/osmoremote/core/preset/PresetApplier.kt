@@ -77,6 +77,35 @@ class PresetApplier(private val channel: SettingsChannel) {
         return results.toList()
     }
 
+    /** What the camera shows now that differs from [p]. Only compares what it reports; changes nothing. */
+    suspend fun differences(p: Preset): List<String> = buildList {
+        suspend fun compare(name: String, pid: Int, want: Int?) {
+            val now = want?.let { channel.request(DumlCommands.getParam(pid), attempts = 1)?.let { DumlCommands.paramValue(it, pid) }?.singleOrNull() } ?: return
+            if (now != want) add("$name (code $now, expected $want)")
+        }
+        suspend fun compareSigned(name: String, r: DumlRequest, want: Int?) {
+            val now = want?.let { channel.request(r, attempts = 1)?.takeIf { it.size >= 2 && it[0].toInt() == 0 }?.get(1)?.toInt() } ?: return
+            if (now != want) add("$name is $now, expected $want")
+        }
+        if (p.mode == CameraMode.VIDEO) {
+            compare("Stabilisation", Param.STABILISATION, p.eis)
+            compare("FOV", Param.FOV, p.fov?.takeIf { it != 0 })
+            if (!p.manual) compare("Slowest shutter", Param.SHUTTER_LIMIT, p.shutterLimit)
+            if (p.sharpness != null || p.noiseReduction != null) compare("Image adjustment", Param.IMAGE_ADJUSTMENT, 1)
+            compareSigned("Sharpness", DumlCommands.getSharpness(), p.sharpness)
+            compareSigned("Noise reduction", DumlCommands.getNoiseReduction(), p.noiseReduction)
+        }
+        if (!p.manual) compare("Max ISO", Param.ISO_LIMIT, p.isoMax?.let { 4 + doublings(it, 800) })
+        channel.reported("cam_expo_param")?.takeIf { it.size > 7 }?.let { v ->
+            val mode = if (p.manual) 4 else 1
+            if (v[7].toInt() != mode) add("Exposure is not ${if (p.manual) "Manual" else "Auto"}")
+            else if (!p.manual && p.evThirds != null && v[6].toInt() != 0x10 + p.evThirds) add("EV is ${SettingLabels.evLabel(v[6] - 0x10)}, expected ${SettingLabels.evLabel(p.evThirds)}")
+        }
+        channel.reported("cam_image_effect")?.takeIf { it.size > 11 }?.let { v ->
+            if (p.kelvin != null && p.kelvin > 0 && (v[9].toInt() != 6 || (v[10].toInt() and 0xFF) != p.kelvin / 100)) add("White balance, expected ${p.kelvin}K")
+        }
+    }
+
     private suspend fun ask(r: DumlRequest): ByteArray? {
         val reply = channel.request(r)
         if (reply != null) answered = true

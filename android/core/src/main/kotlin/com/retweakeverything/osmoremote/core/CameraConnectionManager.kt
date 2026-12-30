@@ -426,15 +426,40 @@ class CameraConnectionManager(
             add(p to results)
             if (!ready.value) break
         }
+        val stored = filter { (p, r) -> r.any { it.name == "Save to C${p.slot}" && it.ok } }.map { it.first }
+        if (stored.isEmpty() || !ready.value) return@buildList
+        val differences = try { checkSlots(stored, prompt) } catch (e: CommandException) { logger.log("slots not checked: ${e.message}"); return@buildList }
+        forEachIndexed { i, (p, r) -> differences[p.slot]?.let { this[i] = p to r + it } }
+    }
+
+    /** Loads each slot in turn and compares it with its preset. Ends on the lowest slot. */
+    private suspend fun checkSlots(presets: List<Preset>, prompt: (String) -> Unit): Map<Int, List<SettingResult>> = withAppLink(prompt, overWifi = true) { d ->
+        listOf("cam_image_effect", "cam_expo_param").forEachIndexed { i, name -> d.request(DumlCommands.subscribe(name, SLOT_LIST_ID + 1 + i), attempts = 1, timeoutMs = 500) }
+        presets.sortedByDescending { it.slot }.associate { p ->
+            logger.log("---- checking C${p.slot} ----")
+            val code = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, p.slot, SLOT_LOAD), attempts = 1, timeoutMs = 4_000)?.firstOrNull()?.toInt()?.and(0xFF)
+            delay(SLOT_LOAD_MS)
+            p.slot to if (code == 0) PresetApplier(d).differences(p).map { SettingResult("C${p.slot} kept another value", false, it) }
+            else listOf(SettingResult("Check of C${p.slot}", false, "the camera did not load it"))
+        }
     }
 
     /** Stores the current settings in C[slot], then loads it so the camera's status shows it. Null on success, otherwise the reason. */
     private suspend fun storeSlot(d: SettingsChannel, slot: Int): String? {
         d.request(DumlCommands.subscribe(SLOT_LIST, SLOT_LIST_ID), attempts = 1, timeoutMs = 500)
-        val reply = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_SAVE), attempts = 1, timeoutMs = 4_000)
-            ?: return "the camera did not answer; check C$slot on the camera"
-        val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
-        if (code != 0) return DumlCommands.refusal(code)
+        repeat(5) { if (d.reported(SLOT_LIST) == null) delay(200) }
+        suspend fun send(operation: Int) =
+            d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, operation), attempts = 1, timeoutMs = 4_000)?.firstOrNull()?.toInt()?.and(0xFF)
+        var code = send(SLOT_SAVE)
+        // An Action 4 does not overwrite: a slot in use has to be emptied first.
+        val inUse = code == NOT_NOW && d.reported(SLOT_LIST)?.let { DumlCommands.slotFilled(it, slot) } == true
+        if (inUse) {
+            val removed = send(SLOT_DELETE)
+            if (removed != 0) return "C$slot is in use and could not be emptied. Delete it on the camera, then try again"
+            delay(SLOT_SETTLE_MS)
+            code = send(SLOT_SAVE)
+        }
+        if (code != 0) return (if (inUse) "the old C$slot was removed, but the new one was not saved: " else "") + (code?.let { DumlCommands.refusal(it) } ?: "no answer")
         delay(SLOT_SETTLE_MS) // the new list follows within a second
         d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_LOAD), attempts = 1)
         delay(SLOT_SETTLE_MS)
@@ -526,6 +551,9 @@ class CameraConnectionManager(
             "cam_custom_mode_params", "camcap_custom_mode", "camcap_sharpness", "camcap_denoise", "camcap_color_mode", "camcap_shutter_max", "camcap_fov",
         )
         const val SLOT_SAVE = 0
+        const val SLOT_DELETE = 2
+        const val SLOT_LOAD_MS = 2_000L
+        const val NOT_NOW = 0xE4
         const val SLOT_LIST_ID = 0x6B00
         const val SLOT_LIST = "cam_custom_mode_params"
         const val CONFIRMED = "confirmed by the camera"

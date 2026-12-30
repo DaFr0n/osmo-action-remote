@@ -95,6 +95,12 @@ class FakeCameraTransport(
     val params = mutableMapOf(0x00 to 0, 0x08 to 0, 0x09 to 2, 0x0F to 7, 0x33 to 0, 0x34 to 0)
     private var sharpness = 0
     private var denoise = 0
+    private var ev = 0x10
+    private var auto = 1
+    private var kelvin = 55
+    var slotsForgetSharpness = false
+    private data class Contents(val params: Map<Int, Int>, val sharpness: Int, val denoise: Int, val ev: Int, val auto: Int, val kelvin: Int)
+    private val slotContents = mutableMapOf<Int, Contents>()
     var evBusy = 0
     var clockWorks = true
     private var clock = byteArrayOf(0xEA.toByte(), 0x07, 1, 1, 0, 0, 0)
@@ -163,7 +169,7 @@ class FakeCameraTransport(
                         for (f in DumlAssembler().feed(bytes)) {
                             if (f.cmdSet == 0x00 && f.cmdId == 0x88) {
                                 registered = true
-                                out.trySend(UdpPacket.build(0x01, ByteArray(12) + DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, IMAGE_EFFECT.hexToBytes()).encode(), session, 0))
+                                out.trySend(UdpPacket.build(0x01, ByteArray(12) + imageEffect(), session, 0))
                             }
                             if (!registered || f.isResponse) continue
                             out.trySend(UdpPacket.build(0x01, ByteArray(12) + f.reply(ByteArray(0)).encode(), session, 0)) // delivery only
@@ -184,6 +190,10 @@ class FakeCameraTransport(
             override fun close() { out.close() }
         }
     }
+
+    private fun imageEffect() = pushed("cam_image_effect", ByteArray(16).also { it[4] = 6; it[5] = kelvin.toByte(); it[9] = 6; it[10] = kelvin.toByte() })
+    private fun slotList() = pushed("cam_custom_mode_params", ("000101" + (1..5).joinToString("") { if (it in savedSlots) "01030${it}01010209" else "01030${it}ff00" }).hexToBytes())
+    private fun pushed(name: String, value: ByteArray) = DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, named(name, value)).encode()
 
     private fun named(name: String, value: ByteArray): ByteArray {
         val head = ByteArray(15).also { it[0] = 2; it[1] = 6; it[13] = name.length.toByte() }
@@ -207,6 +217,7 @@ class FakeCameraTransport(
             f.cmdSet == 0x07 && f.cmdId == 0x07 -> text("OsmoAction4-TEST")
             f.cmdSet == 0x07 && f.cmdId == 0x0E -> text("secret12")
             f.cmdSet == 0x00 && f.cmdId == 0x6A -> answer(0xE0) // seen on an Action 4
+            f.cmdSet == 0x00 && f.cmdId == 0x99 -> { answer(0); if ("custom_mode_params" in String(f.payload, Charsets.US_ASCII)) emit(slotList()) }
             f.cmdSet != 0x02 -> answer(0)
             f.cmdId in refusedCommands -> answer(0xE0)
             f.cmdId == 0x42 -> answer(0xE1) // already Normal, seen on an Action 4
@@ -224,12 +235,18 @@ class FakeCameraTransport(
                 val known = params[pid]
                 when {
                     b[0] == 1 && pid == 0x2F -> {
+                        if (b[6] == 0 && b[5] in savedSlots) return answer(0xE4) // seen on an Action 4
+                        if (b[6] == 2) { savedSlots -= b[5]; slotContents -= b[5] }
                         if (b[6] == 0) {
+                            slotContents[b[5]] = Contents(params.toMap(), if (slotsForgetSharpness) 0 else sharpness, denoise, ev, auto, kelvin)
                             savedSlots += b[5]
-                            val list = "000101" + (1..5).joinToString("") { if (it in savedSlots) "01030${it}01010209" else "01030${it}ff00" }
-                            emit(DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, named("cam_custom_mode_params", list.hexToBytes())).encode())
+                            emit(slotList())
                         }
-                        if (b[6] == 3) { if (b[5] !in savedSlots) return answer(0xDF); customMode = b[5] }
+                        if (b[6] == 3) { if (b[5] !in savedSlots) return answer(0xDF); customMode = b[5]
+                            slotContents.getValue(b[5]).let { params.putAll(it.params); sharpness = it.sharpness; denoise = it.denoise; ev = it.ev; auto = it.auto; kelvin = it.kelvin }
+                            emit(DumlFrame(0x28, 0x02, 1, 0, 0x00, 0x99, named("cam_expo_param", byteArrayOf(0, 0, 0x64, 0, 0, 0, ev.toByte(), auto.toByte()))).encode())
+                            emit(imageEffect())
+                        }
                         answer(0)
                     }
                     known == null -> answer(0xE3)
@@ -238,6 +255,9 @@ class FakeCameraTransport(
                 }
             }
             else -> {
+                if (f.cmdId == 0x2E) ev = b[0]
+                if (f.cmdId == 0x1E) auto = b[0]
+                if (f.cmdId == 0x2C) kelvin = b[1]
                 if (f.cmdId == 0x18) { resolution = b[0]; fps = b[1] }
                 if (f.cmdId == 0x6C) { interval = b[3] or (b[4] shl 8); duration = b[5] or (b[6] shl 8) }
                 answer(0)
@@ -371,6 +391,3 @@ class FakeRoute(
     }
     override fun newTransport(): CameraTransport = transport()
 }
-
-/** `cam_image_effect` as an Action 4 sent it: Normal colour, 5500 K. */
-const val IMAGE_EFFECT = "02060000bd0000000000002a00100063616d5f696d6167655f656666656374000000000000100000000000063700060006370000000000"
