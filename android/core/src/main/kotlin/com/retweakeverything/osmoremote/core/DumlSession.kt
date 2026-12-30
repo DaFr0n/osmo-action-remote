@@ -27,7 +27,7 @@ class DumlSession(
     private val scope: CoroutineScope,
     private val identity: String,
     private val logger: Logger = Logger.NONE,
-) {
+) : SettingsChannel {
     private val assembler = DumlAssembler()
     private val seq = AtomicInteger(0x100)
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<ByteArray>>()
@@ -43,16 +43,20 @@ class DumlSession(
     }
 
     /** Sends [r] and returns the reply payload, or null when the camera stays silent. */
-    suspend fun request(r: DumlRequest, attempts: Int = 2, timeoutMs: Long = 1_500): ByteArray? {
+    override suspend fun request(r: DumlRequest, attempts: Int, timeoutMs: Long): ByteArray? {
         repeat(attempts) {
             val id = seq.incrementAndGet() and 0xFFFF
             val waiter = CompletableDeferred<ByteArray>()
             pending[id] = waiter
             try {
-                logger.log("duml tx %02x/%02x %s".format(r.cmdSet, r.cmdId, if (r.cmdSet == 0x07) "(pairing)" else r.payload.toHex()))
+                logger.log("duml tx %02x/%02x %s".format(r.cmdSet, r.cmdId, if (r.cmdSet == 0x07) "(private)" else r.payload.toHex()))
                 write(DumlFrame(DumlCommands.APP, r.receiver, id, DumlFrame.FLAG_REQUEST, r.cmdSet, r.cmdId, r.payload).encode())
                 val reply = withTimeoutOrNull(timeoutMs) { waiter.await() }
-                logger.log("duml rx %02x/%02x %s".format(r.cmdSet, r.cmdId, reply?.toHex() ?: "no reply"))
+                logger.log("duml rx %02x/%02x %s".format(r.cmdSet, r.cmdId, when {
+                    reply == null -> "no reply"
+                    r.cmdSet == 0x07 && r.cmdId != 0x45 -> "(private, ${reply.size} bytes)" // Wi-Fi name and password
+                    else -> reply.toHex()
+                }))
                 if (reply != null) return reply
             } finally {
                 pending.remove(id)
@@ -108,6 +112,6 @@ class DumlSession(
         const val KEEPALIVE_MS = 1_000L
 
         /** How an app identifies itself when the camera asks. */
-        val DEVICE_INFO: ByteArray = byteArrayOf(0, 0x41, 0x50, 0x50) + ByteArray(37) + byteArrayOf(2) + ByteArray(8) + byteArrayOf(2, 8) + ByteArray(10)
+        val DEVICE_INFO: ByteArray = DumlCommands.appInfo().payload
     }
 }

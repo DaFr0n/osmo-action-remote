@@ -26,7 +26,9 @@ can also wake the camera from sleep, which a phone cannot do by itself
 - **Presets** (experimental): build a preset in the app, send it to the camera
   and store it in C1-C5. Every setting is reported as accepted or refused.
 - **Camera clock** (experimental): copy the phone's date, time and time zone
-  automatically on connecting, or pick them.
+  automatically, or pick them.
+  Both use the camera's own Wi-Fi for about half a minute. Android calls the
+  permission for that "internet"; the app only opens connections to the camera.
 - **Sleep and wake**: put the camera to sleep and wake it again, from the
   Remote, the camera page, or a workflow. Waking needs the ESP32 relay.
 - **Two routes, same app**: the phone's own Bluetooth, or an ESP32 plugged in
@@ -62,7 +64,7 @@ commands ([screenshot](docs/screenshots/playback.jpg)).
   one. On the phone route the app still sends the wake broadcast, but the
   camera will most likely ignore it; wake it with its power button instead.
   Details in [`docs/PROTOCOL.md`](docs/PROTOCOL.md#sleep-and-wake).
-- **No live preview or media download.** Those use the camera's Wi-Fi.
+- **No live preview or media download.**
 - **Screen brightness, screen-off and auto power-off** are not in DJI's
   Bluetooth protocol. Set them on the camera. For long workflows, set auto
   power-off to the longest option, because the app cannot turn the camera back on.

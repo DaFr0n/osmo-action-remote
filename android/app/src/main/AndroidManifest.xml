@@ -14,6 +14,14 @@
     <!-- Optional ESP32 relay on USB (osmo-bridge firmware). -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
+    <!-- Settings session over the camera's own Wi-Fi. INTERNET is Android's permission for any
+         socket; PhoneWifi only opens sockets to the camera. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

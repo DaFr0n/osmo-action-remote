@@ -61,7 +61,7 @@ fun PresetsScreen(vm: MainViewModel, onEdit: (Preset) -> Unit) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
         Title("Presets")
-        Subtitle("Apply sends the settings to the camera. You can then store them in one of its C slots.")
+        Subtitle("Apply sends the settings over the camera's Wi-Fi, which takes about half a minute. You can then store them in one of its C slots.")
 
         if (status == null) {
             Text(busy?.let { "$it… The remote reconnects by itself afterwards." } ?: "Connect to the camera to apply a preset.", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))

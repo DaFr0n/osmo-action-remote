@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.retweakeverything.osmoremote.AppContainer
+import com.retweakeverything.osmoremote.core.CameraClock
 import com.retweakeverything.osmoremote.core.CameraDevice
 import com.retweakeverything.osmoremote.core.CommandException
 import com.retweakeverything.osmoremote.core.ConnectionState
@@ -165,7 +166,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     private val _report = MutableStateFlow<ApplyReport?>(null)
     val report: StateFlow<ApplyReport?> = _report
 
-    private val askApproval = { say("Accept the request on the camera's screen") }
+    private val prompt: (String) -> Unit = { say(it) }
 
     /** A running workflow sends its own commands; do not interleave with it. */
     private fun settingsCommand(label: String, block: suspend () -> Unit) {
@@ -173,15 +174,16 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun applyPreset(preset: Preset) = settingsCommand("Sending ${preset.name}") {
-        val results = c.connection.applyPreset(preset, askApproval)
-        c.settings.settingsLinkWorks = true
+        val now = phoneClock()
+        val results = c.connection.applyPreset(preset, now.takeIf { _autoClock.value }, prompt)
+        if (results.any { it.name == "Date and time" && it.ok }) clockWasSet()
         _report.value = ApplyReport(preset, results)
     }
 
     fun dismissReport() { _report.value = null }
 
     fun saveToSlot(slot: Int) = settingsCommand("Saving to C$slot") {
-        val confirmed = c.connection.saveCustomMode(slot, askApproval)
+        val confirmed = c.connection.saveCustomMode(slot, prompt)
         say(if (confirmed) "Saved to C$slot on the camera" else "The camera accepted it, but C$slot is not confirmed. Check it on the camera.")
     }
 
@@ -219,16 +221,20 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     /**
-     * Runs on connecting. Setting the clock drops the remote link for a few
-     * seconds, so it waits until that has worked once by hand, never disturbs a
-     * recording or workflow, and is not repeated within the hour.
+     * Runs on connecting. Setting the clock interrupts the remote and uses the
+     * camera's Wi-Fi, so it waits until that has worked once by hand, happens
+     * once a day or when the time zone changes, and never disturbs a recording
+     * or workflow.
      */
     private suspend fun syncClock() {
         delay(CLOCK_DELAY_MS) // let a status from this connection arrive
         val s = status.value ?: return
-        val recent = clockTriedAt?.let { SystemClock.elapsedRealtime() - it < CLOCK_REPEAT_MS } ?: false
-        if (!_autoClock.value || !c.settings.settingsLinkWorks || recent || c.runner.isRunning || _busy.value != null) return
+        val triedRecently = clockTriedAt?.let { SystemClock.elapsedRealtime() - it < CLOCK_REPEAT_MS } ?: false
+        if (!_autoClock.value || triedRecently || c.runner.isRunning || _busy.value != null) return
         if (s.isCapturing || s.sleeping || s.captureState == CaptureState.PLAYBACK) return
+        val last = c.settings.clockSetAt
+        val due = System.currentTimeMillis() - last !in 0 until CLOCK_DUE_MS || c.settings.clockOffset != phoneClock().utcOffsetMinutes
+        if (last == 0L || !due) return
         command("Setting the clock") {
             try {
                 sendClock(null)
@@ -239,12 +245,20 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
+    private fun phoneClock(): CameraClock = ZonedDateTime.now().let { now ->
+        CameraClock(now.offset.totalSeconds / 60, now.zone.id) { System.currentTimeMillis() / 1_000 }
+    }
+
+    private fun clockWasSet() {
+        c.settings.clockSetAt = System.currentTimeMillis()
+        c.settings.clockOffset = phoneClock().utcOffsetMinutes
+    }
+
     private suspend fun sendClock(time: ZonedDateTime?) {
         clockTriedAt = SystemClock.elapsedRealtime()
-        val sent = time ?: ZonedDateTime.now()
-        // Pairing can take a while; the phone's time is read again once it is done.
-        c.connection.setClock({ (time ?: ZonedDateTime.now()).toEpochSecond() }, sent.offset.totalSeconds / 60, sent.zone.id, askApproval)
-        c.settings.settingsLinkWorks = true
+        val clock = time?.let { CameraClock(it.offset.totalSeconds / 60, it.zone.id) { it.toEpochSecond() } } ?: phoneClock()
+        c.connection.setClock(clock, prompt)
+        clockWasSet()
     }
 
     /** Sets the camera to [time], or to the phone's time at the moment of sending when null. */
@@ -312,6 +326,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     private companion object {
         const val CLOCK_DELAY_MS = 1_500L
         const val CLOCK_REPEAT_MS = 60 * 60 * 1_000L
+        const val CLOCK_DUE_MS = 24 * 60 * 60 * 1_000L
     }
 
     class Factory(private val c: AppContainer) : ViewModelProvider.Factory {

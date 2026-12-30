@@ -1,6 +1,7 @@
 package com.retweakeverything.osmoremote.ble
 
 import android.content.Context
+import com.retweakeverything.osmoremote.core.CameraNetwork
 import com.retweakeverything.osmoremote.core.CameraRoute
 import com.retweakeverything.osmoremote.core.CameraScanner
 import com.retweakeverything.osmoremote.core.CameraTransport
@@ -13,6 +14,7 @@ class PhoneRoute(
     private val logger: Logger,
     override val scanner: CameraScanner,
     override val waker: CameraWaker,
+    override val network: CameraNetwork,
 ) : CameraRoute {
     override val id: String = "phone"
     override fun newTransport(): CameraTransport = BleCameraTransport(context, logger)

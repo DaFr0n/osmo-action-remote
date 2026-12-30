@@ -1,5 +1,6 @@
 package com.retweakeverything.osmoremote.core.preset
 
+import com.retweakeverything.osmoremote.core.CameraClock
 import com.retweakeverything.osmoremote.core.CameraConnectionManager
 import com.retweakeverything.osmoremote.core.CameraDevice
 import com.retweakeverything.osmoremote.core.CommandException
@@ -18,7 +19,7 @@ import org.junit.Test
 
 class ApplyPresetTest {
     private suspend fun TestScope.connect(fake: FakeCameraTransport): CameraConnectionManager {
-        val mgr = CameraConnectionManager({ FakeRoute({ fake }) }, InMemoryPairingStore(), backgroundScope, linkSettleMs = 200)
+        val mgr = CameraConnectionManager({ FakeRoute({ fake }, network = fake.wifi) }, InMemoryPairingStore(), backgroundScope, linkSettleMs = 200)
         mgr.connect(CameraDevice("AA:BB:CC:DD:EE:FF", "OsmoAction4"))
         withTimeout(5_000) { mgr.ready.first { it } }
         withTimeout(2_000) { mgr.status.first { it != null } }
@@ -51,6 +52,8 @@ class ApplyPresetTest {
         assertEquals("0400001e00100e000000000000000000", fake.sent(0x6C))
         assertEquals("0e", fake.sent(0x2E))
         assertEquals(4, fake.params[0x0F])
+        val clock = mgr.applyPreset(preset("everyday"), CameraClock(0, "Europe/London") { 1L }) {}.last()
+        assertEquals("Date and time" to true, clock.name to clock.ok)
         mgr.disconnect()
     }
 
@@ -67,8 +70,9 @@ class ApplyPresetTest {
         val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true; needsApproval = true; refuseAppLinks = 1 }
         val mgr = connect(fake)
         var asked = 0
-        mgr.setClock({ 1_785_080_526L }, 120, "Europe/Madrid") { asked++ }
-        assertEquals(1, asked)
+        fake.wifi.staleSessions = 2
+        mgr.setClock(CameraClock(120, "Europe/Madrid") { 1_785_080_526L }) { asked++ }
+        assertEquals("camera approval, then Wi-Fi", 2, asked)
         assertTrue(fake.dumlReceived.any { it.cmdSet == 0x00 && it.cmdId == 0x6A && it.receiver == 0x28 })
         // The remote works again afterwards.
         mgr.startRecording()
@@ -82,6 +86,7 @@ class ApplyPresetTest {
         mgr.applyPreset(preset("scramble")) {}
         assertTrue(mgr.saveCustomMode(2) {})
         assertEquals(setOf(2), fake.savedSlots)
+        assertEquals("saving a slot needs Bluetooth only", 1, fake.wifi.joins)
         assertEquals(2, mgr.status.value!!.customMode)
         mgr.disconnect()
     }

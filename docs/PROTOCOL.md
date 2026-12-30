@@ -111,10 +111,17 @@ and opens another the way Osmosis does for the Action 4: MTU 517, notifications 
 both `fff4` and `fff5`, `01 00` written to `fff4`, then `00/2B` `04 00` and
 pairing (`07/45`, token `osmo`, approved once on the camera).
 
-**Not yet confirmed on an Action 4 over Bluetooth**, except stabilisation, whose
-command Osmosis had accepted there. The rest was captured on other Osmo cameras,
-mainly an Action 6. The app therefore reads a parameter before writing it, reads
-it again afterwards, and skips parameters the camera does not report.
+Seen on an Action 4 over Bluetooth: pairing and `02/8E` parameters work (max ISO
+was written and read back), `00/6A` answers `E0`, and `02/18`, `1E`, `2A`, `2C`,
+`2E`, `38`, `42` and `44` get no reply. The app therefore keeps Bluetooth
+connected, reads the Wi-Fi name and password (`07/07`, `07/0E`), joins the
+camera's network and sends everything there: a knock on TCP 7001, then DUML in
+sequenced packets on UDP 9004 (`Datalink`, `UdpPacket`). Storing a custom mode is
+a `02/8E` parameter and stays on Bluetooth.
+
+**The Wi-Fi commands are not yet confirmed on an Action 4.** They were captured on
+other Osmo cameras, mainly an Action 6. The app reads a parameter before writing
+it, reads it again afterwards, and skips parameters the camera does not report.
 
 | Setting | Command | Payload |
 | --- | --- | --- |

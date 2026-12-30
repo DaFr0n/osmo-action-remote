@@ -6,9 +6,11 @@ import com.retweakeverything.osmoremote.protocol.DumlAssembler
 import com.retweakeverything.osmoremote.protocol.DumlFrame
 import com.retweakeverything.osmoremote.protocol.FrameAssembler
 import com.retweakeverything.osmoremote.protocol.RsdkFrame
+import com.retweakeverything.osmoremote.protocol.UdpPacket
 import com.retweakeverything.osmoremote.protocol.hexToBytes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Simulates the Action 5 Pro's observed behavior at the byte level: replies
@@ -109,10 +112,70 @@ class FakeCameraTransport(
     }
 
     private fun handleDuml(f: DumlFrame) {
+        // Observed on an Action 4: Bluetooth answers pairing, Wi-Fi details and 02/8E, refuses the clock, ignores the rest.
         if (!appProtocol || sleeping) return
+        when {
+            f.cmdSet == 0x07 || (f.cmdSet == 0x02 && f.cmdId == 0x8E) -> answerDuml(f) { emitChunked(it) }
+            f.cmdSet == 0x00 && f.cmdId == 0x6A -> emitChunked(f.reply(byteArrayOf(0xE0.toByte())).encode())
+        }
+    }
+
+    /** The camera's Wi-Fi. [staleSessions] handshakes are answered from an older session's sequence space. */
+    val wifi = FakeWifi()
+
+    inner class FakeWifi : CameraNetwork {
+        var joins = 0
+        var staleSessions = 0
+
+        override suspend fun <T> join(ssid: String, password: String, block: suspend (NetworkSockets) -> T): T {
+            if (ssid != "OsmoAction4-TEST" || password != "secret12") throw TransportException("wrong Wi-Fi details")
+            joins++
+            return block(object : NetworkSockets {
+                override suspend fun sendTcp(port: Int, bytes: ByteArray) = Unit
+                override suspend fun openUdp(port: Int): DatagramLink = FakeUdp()
+            })
+        }
+
+        inner class FakeUdp : DatagramLink {
+            private val out = Channel<ByteArray>(Channel.UNLIMITED)
+            private var session = 0
+            private var registered = false
+            private var lastSeq = 0
+
+            override suspend fun send(bytes: ByteArray) {
+                session = UdpPacket.u16(bytes, 2)
+                check(UdpPacket.belongsTo(bytes, session)) { "bad packet header" }
+                when (bytes[6].toInt()) {
+                    UdpPacket.HANDSHAKE -> {
+                        out.trySend(UdpPacket.build(UdpPacket.HANDSHAKE, byteArrayOf(0), session, 0))
+                        val base = UdpPacket.u16(bytes, 8)
+                        val channel = if (staleSessions-- > 0) base xor 0x0100 else base
+                        lastSeq = channel
+                        out.trySend(UdpPacket.build(UdpPacket.STATUS, ByteArray(26).also { it[0] = channel.toByte(); it[1] = (channel shr 8).toByte() }, session, 0))
+                    }
+                    UdpPacket.COMMAND -> {
+                        check(UdpPacket.u16(bytes, 10) == (lastSeq + 8 and 0xFFFF)) { "sequence out of step" }
+                        lastSeq = UdpPacket.u16(bytes, 10)
+                        for (f in DumlAssembler().feed(bytes)) {
+                            if (f.cmdSet == 0x00 && f.cmdId == 0x88) registered = true
+                            if (!registered || f.isResponse) continue
+                            out.trySend(UdpPacket.build(0x01, ByteArray(12) + f.reply(ByteArray(0)).encode(), session, 0)) // delivery only
+                            answerDuml(f) { out.trySend(UdpPacket.build(0x01, ByteArray(12) + it, session, 0)) }
+                        }
+                    }
+                }
+            }
+
+            override suspend fun receive(timeoutMs: Int): ByteArray? = withTimeoutOrNull(timeoutMs.toLong()) { out.receiveCatching().getOrNull() }
+            override fun close() { out.close() }
+        }
+    }
+
+    private fun answerDuml(f: DumlFrame, emit: (ByteArray) -> Unit) {
         dumlReceived += f
         if (f.isResponse) return
-        fun answer(vararg v: Int) = emitChunked(f.reply(ByteArray(v.size) { v[it].toByte() }).encode())
+        fun answer(vararg v: Int) = emit(f.reply(ByteArray(v.size) { v[it].toByte() }).encode())
+        fun text(s: String) = emit(f.reply(byteArrayOf(0, s.length.toByte()) + s.toByteArray()).encode())
         val b = f.payload.map { it.toInt() and 0xFF }
         when {
             f.cmdSet == 0x07 && f.cmdId == 0x45 -> {
@@ -122,6 +185,8 @@ class FakeCameraTransport(
                     emitChunked(DumlFrame(0x07, 0x02, 9, DumlFrame.FLAG_REQUEST, 0x07, 0x46, byteArrayOf(1)).encode())
                 }
             }
+            f.cmdSet == 0x07 && f.cmdId == 0x07 -> text("OsmoAction4-TEST")
+            f.cmdSet == 0x07 && f.cmdId == 0x0E -> text("secret12")
             f.cmdSet != 0x02 -> answer(0)
             f.cmdId in refusedCommands -> answer(0xE0)
             f.cmdId == 0x8E -> {
@@ -261,6 +326,7 @@ class FakeRoute(
     private val transport: () -> CameraTransport,
     var wakes: (CameraDevice) -> Unit = {},
     override val id: String = "fake",
+    override val network: CameraNetwork? = null,
 ) : CameraRoute {
     var wakeCalls = 0
     override val scanner: CameraScanner = object : CameraScanner {

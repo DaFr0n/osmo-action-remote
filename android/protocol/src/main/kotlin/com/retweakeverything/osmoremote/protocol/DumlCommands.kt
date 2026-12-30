@@ -35,10 +35,24 @@ object DumlCommands {
     fun keepAlive() = DumlRequest(SESSION, 0x00, 0x2B, bytes(0x01, 0x01))
     fun pair(identity: String) = DumlRequest(WIFI, 0x07, 0x45, packString(identity) + packString("osmo"))
 
-    /** Wakes an Osmo Nano. Not known to work on an Action 4. */
+    /** Part of how Mimo brings the camera's Wi-Fi up. */
     fun wake() = DumlRequest(0x1C, 0x53, 0x10, ByteArray(4))
 
     private fun packString(s: String) = s.toByteArray().let { byteArrayOf(it.size.toByte()) + it }
+
+    /** Reply payload is a status byte and a length-prefixed string, see [stringValue]. */
+    fun wifiName() = DumlRequest(WIFI, 0x07, 0x07, ByteArray(0))
+    fun wifiPassword() = DumlRequest(WIFI, 0x07, 0x0E, ByteArray(0))
+
+    fun stringValue(reply: ByteArray): String? {
+        if (reply.size < 2 || reply.getU8(0) != 0) return null
+        val n = reply.getU8(1)
+        return if (n == 0 || reply.size < 2 + n) null else String(reply, 2, n, Charsets.UTF_8)
+    }
+
+    /** How an app introduces itself on the Wi-Fi link, and how it stays registered. */
+    fun appInfo() = DumlRequest(0x48, 0x00, 0x81, byteArrayOf(0, 0x41, 0x50, 0x50) + ByteArray(37) + byteArrayOf(2) + ByteArray(8) + byteArrayOf(2, 8) + ByteArray(10))
+    fun appPresence() = DumlRequest(SYSTEM, 0x00, 0x88, "170046237c415050000000000002".hexToBytes())
 
     // ---- parameters ----
     fun getParam(pid: Int) = camera(0x8E, 0x00, 0x01, lo(pid), hi(pid))

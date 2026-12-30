@@ -5,6 +5,7 @@ import android.util.Log
 import com.retweakeverything.osmoremote.ble.BleCameraScanner
 import com.retweakeverything.osmoremote.ble.BleCameraWaker
 import com.retweakeverything.osmoremote.ble.PhoneRoute
+import com.retweakeverything.osmoremote.ble.PhoneWifi
 import com.retweakeverything.osmoremote.ble.BluetoothStateMonitor
 import com.retweakeverything.osmoremote.core.CameraConnectionManager
 import com.retweakeverything.osmoremote.core.RoutePairingStore
@@ -52,7 +53,7 @@ class AppContainer(app: Application) {
     val routes = RouteSelector(
         options = listOf(
             RouteOption(
-                PhoneRoute(app, logger, BleCameraScanner(app, logger), BleCameraWaker(app, logger)),
+                PhoneRoute(app, logger, BleCameraScanner(app, logger), BleCameraWaker(app, logger), PhoneWifi(app, logger)),
                 label = "Phone Bluetooth",
                 description = "The phone talks to the camera directly.",
                 needsPhoneBluetooth = true,

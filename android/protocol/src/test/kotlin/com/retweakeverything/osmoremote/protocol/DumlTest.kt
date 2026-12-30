@@ -27,6 +27,19 @@ class DumlTest {
         assertEquals(listOf(7, 7), frames.map { it.seq })
     }
 
+    @Test fun registrationMatchesCapture() = assertEquals(
+        "554b0402024800a08000810041505000000000000000000000000000000000000000000000000000000000000000000000000000020000000000000000020800000000000000000000ad80",
+        DumlCommands.appInfo().let { DumlFrame(DumlCommands.APP, it.receiver, 0xA000, 0x80, it.cmdSet, it.cmdId, it.payload).encode().toHex() },
+    )
+
+    @Test fun udpPacketsCheckTheirHeader() {
+        val p = UdpPacket.build(UdpPacket.COMMAND, UdpPacket.routing(0x1008, 3), 0x1234, 0x1008)
+        assertEquals("14803412081005af00100810000000000301" + "0000", p.toHex())
+        assertEquals(true, UdpPacket.belongsTo(p, 0x1234))
+        assertEquals(false, UdpPacket.belongsTo(p, 0x1235))
+        assertEquals(40, UdpPacket.handshake(0xB888).size)
+    }
+
     @Test fun shutterForms() {
         assertEquals(Shutter(240, 0, true), Shutter.parse("1/240"))
         assertEquals(Shutter(12, 5, true), Shutter.parse("1/12.5"))

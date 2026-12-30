@@ -16,6 +16,9 @@ interface CameraRoute {
     val id: String
     val scanner: CameraScanner
     val waker: CameraWaker
+
+    /** The camera's Wi-Fi, for settings it does not accept over Bluetooth. Null when this route has none. */
+    val network: CameraNetwork? get() = null
     fun newTransport(): CameraTransport
 }
 

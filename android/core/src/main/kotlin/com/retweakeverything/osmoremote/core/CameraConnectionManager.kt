@@ -41,6 +41,9 @@ sealed interface ConnectionState {
     data class Failed(override val device: CameraDevice?, val reason: String) : ConnectionState
 }
 
+/** A time to give the camera. [epochSeconds] is read at the moment of sending. */
+class CameraClock(val utcOffsetMinutes: Int, val zoneId: String, val epochSeconds: () -> Long)
+
 /**
  * Owns the lifetime of the connection to one camera: link + handshake, then
  * watches the link and reconnects with backoff when it drops unexpectedly.
@@ -306,8 +309,12 @@ class CameraConnectionManager(
     /**
      * Swaps the R SDK link for a settings link, runs [block], then restores the
      * R SDK link and waits for a fresh status, so callers can check the outcome.
+     *
+     * [prompt] tells the user what to accept, on the camera or the phone. Over
+     * Bluetooth an Action 4 only answers 02/8E parameters; [overWifi] carries
+     * everything else.
      */
-    private suspend fun <T> withAppLink(onApprovalNeeded: () -> Unit, block: suspend (DumlSession) -> T): T {
+    private suspend fun <T> withAppLink(prompt: (String) -> Unit, overWifi: Boolean = false, block: suspend (SettingsChannel) -> T): T {
         requireIdle()
         val device = _state.value.device ?: throw CameraUnavailableException()
         job?.cancelAndJoin()
@@ -319,8 +326,8 @@ class CameraConnectionManager(
         try {
             link = openAppLink(device)
             val d = DumlSession(link, linkScope, appIdentity(), logger)
-            d.pair(onApprovalNeeded)
-            return block(d)
+            d.pair { prompt("Accept the request on the camera's screen") }
+            return if (overWifi) withDatalink(d, linkScope, prompt, block) else block(d)
         } catch (e: TransportException) {
             throw CommandException("could not open the settings link: ${e.message}")
         } finally {
@@ -333,6 +340,25 @@ class CameraConnectionManager(
                     connect(device)
                     withTimeoutOrNull(RESTORE_MS) { ready.first { it }; status.first { it != null } }
                 }
+            }
+        }
+    }
+
+    /** Bluetooth stays connected throughout: it is what keeps the camera's Wi-Fi up. */
+    private suspend fun <T> withDatalink(d: DumlSession, linkScope: CoroutineScope, prompt: (String) -> Unit, block: suspend (SettingsChannel) -> T): T {
+        val network = route().network ?: throw CommandException("settings need the phone's own Bluetooth, not the ESP32")
+        val ssid = d.request(DumlCommands.wifiName())?.let { DumlCommands.stringValue(it) }
+        val password = d.request(DumlCommands.wifiPassword())?.let { DumlCommands.stringValue(it) }
+        if (ssid == null || password == null) throw CommandException("the camera did not share its Wi-Fi details")
+        d.request(DumlCommands.wake(), attempts = 1)
+        prompt("Allow joining the camera's Wi-Fi if Android asks")
+        return network.join(ssid, password) { sockets ->
+            val datalink = Datalink(sockets, linkScope, appIdentity(), logger)
+            try {
+                datalink.open()
+                block(datalink)
+            } finally {
+                datalink.close()
             }
         }
     }
@@ -353,12 +379,19 @@ class CameraConnectionManager(
         return route().newTransport().also { it.connectAppProtocol(device) }
     }
 
-    /** Sends every setting in [preset] and reports what the camera said to each. */
-    suspend fun applyPreset(preset: Preset, onApprovalNeeded: () -> Unit): List<SettingResult> {
+    /**
+     * Sends every setting in [preset] and reports what the camera said to each.
+     * With [clock], the date and time go along, since the link is open anyway.
+     */
+    suspend fun applyPreset(preset: Preset, clock: CameraClock? = null, prompt: (String) -> Unit): List<SettingResult> {
         requireIdle()
         val now = status.value
         if (now == null || now.modeCode != preset.mode.code || now.customMode != 0) setMode(preset.mode)
-        return withAppLink(onApprovalNeeded) { d -> PresetApplier { d.request(it) }.apply(preset) }
+        return withAppLink(prompt, overWifi = true) { d ->
+            val results = PresetApplier { d.request(it) }.apply(preset)
+            val problem = clock?.let { sendClock(d, it) }
+            if (clock == null) results else results + SettingResult("Date and time", problem == null, problem ?: "set from this phone")
+        }
     }
 
     /**
@@ -366,9 +399,9 @@ class CameraConnectionManager(
      * camera then reports that slot as active, false when it only accepted the
      * command.
      */
-    suspend fun saveCustomMode(slot: Int, onApprovalNeeded: () -> Unit): Boolean {
+    suspend fun saveCustomMode(slot: Int, prompt: (String) -> Unit): Boolean {
         require(slot in 1..5) { "slot must be 1-5" }
-        withAppLink(onApprovalNeeded) { d ->
+        withAppLink(prompt) { d ->
             val reply = d.request(DumlCommands.setParam(DumlCommands.Param.CUSTOM_MODE, slot, SLOT_SAVE), attempts = 1, timeoutMs = 4_000)
                 ?: throw CommandException("the camera did not answer; check C$slot on the camera")
             val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
@@ -379,14 +412,16 @@ class CameraConnectionManager(
     }
 
     /** Sets the camera's date, time and time zone. */
-    suspend fun setClock(epochSeconds: () -> Long, utcOffsetMinutes: Int, zoneId: String, onApprovalNeeded: () -> Unit) {
-        withAppLink(onApprovalNeeded) { d ->
-            // Read the time only now: approving on the camera may have taken a minute.
-            val reply = d.request(DumlCommands.setClock(epochSeconds(), utcOffsetMinutes, zoneId))
-                ?: throw CommandException("the camera did not answer the clock command")
-            val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
-            if (code != 0) throw CommandException("clock not set: ${DumlCommands.refusal(code)}")
-        }
+    suspend fun setClock(clock: CameraClock, prompt: (String) -> Unit) {
+        withAppLink(prompt, overWifi = true) { d -> sendClock(d, clock)?.let { throw CommandException("clock not set: $it") } }
+    }
+
+    /** Null on success, otherwise the reason. */
+    private suspend fun sendClock(d: SettingsChannel, clock: CameraClock): String? {
+        // Read the time only now: opening the link may have taken a minute.
+        val reply = d.request(DumlCommands.setClock(clock.epochSeconds(), clock.utcOffsetMinutes, clock.zoneId)) ?: return "no answer"
+        val code = reply.firstOrNull()?.toInt()?.and(0xFF) ?: -1
+        return if (code == 0) null else DumlCommands.refusal(code)
     }
 
     override suspend fun sleep() {
