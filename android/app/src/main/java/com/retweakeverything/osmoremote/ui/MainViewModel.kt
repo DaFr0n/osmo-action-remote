@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.retweakeverything.osmoremote.AppContainer
+import com.retweakeverything.osmoremote.core.ACCEPT_ON_CAMERA
 import com.retweakeverything.osmoremote.core.CameraClock
 import com.retweakeverything.osmoremote.core.CameraDevice
 import com.retweakeverything.osmoremote.core.CommandException
@@ -177,7 +178,14 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     private val _report = MutableStateFlow<ApplyReport?>(null)
     val report: StateFlow<ApplyReport?> = _report
 
-    private val prompt: (String) -> Unit = { say(it) }
+    /** True while the camera shows a request that the user has to accept. It gives up after 20 seconds. */
+    private val _acceptOnCamera = MutableStateFlow(false)
+    val acceptOnCamera: StateFlow<Boolean> = _acceptOnCamera
+
+    private val prompt: (String) -> Unit = {
+        _acceptOnCamera.value = it == ACCEPT_ON_CAMERA
+        if (it != ACCEPT_ON_CAMERA) say(it)
+    }
 
     /** A running workflow sends its own commands; do not interleave with it. */
     private fun settingsCommand(label: String, block: suspend () -> Unit) {
@@ -186,7 +194,9 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
 
     fun applyPreset(preset: Preset, store: Boolean = false) = settingsCommand(if (store) "Saving ${preset.name} to C${preset.slot}" else "Sending ${preset.name}") {
         val now = phoneClock()
-        val results = c.connection.applyPreset(preset, now.takeIf { _autoClock.value }, store, prompt)
+        val time = now.takeIf { _autoClock.value }
+        // Going through storeAll leaves a slot alone that already matches, which keeps it in Quick Switch.
+        val results = if (store) c.connection.storeAll(listOf(preset), time, prompt = prompt).single().second else c.connection.applyPreset(preset, time, prompt = prompt)
         if (results.any { it.name == "Date and time" && it.ok }) clockWasSet()
         _report.value = ApplyReport(preset, results, stored = results.any { it.name.startsWith("Save to C") && it.ok })
     }
@@ -318,6 +328,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
             } catch (e: Exception) {
                 say(e.message ?: "command failed")
             } finally {
+                _acceptOnCamera.value = false
                 _busy.value = null
             }
         }

@@ -36,7 +36,10 @@ interface CameraActions {
 }
 
 /** The camera answered, but refused or failed the command. */
-class CommandException(message: String) : Exception(message)
+open class CommandException(message: String) : Exception(message)
+
+/** The user did not accept the request on the camera in time. Nothing was sent. */
+class NotApprovedException : CommandException("The request on the camera was not accepted, so nothing was changed. Try again and accept it on the camera's screen.")
 
 /** No usable link to the camera. Retrying after reconnect may succeed. */
 class CameraUnavailableException(message: String = "camera not connected") : Exception(message)

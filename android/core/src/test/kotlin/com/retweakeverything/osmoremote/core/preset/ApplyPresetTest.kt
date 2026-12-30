@@ -7,6 +7,7 @@ import com.retweakeverything.osmoremote.core.CommandException
 import com.retweakeverything.osmoremote.core.FakeCameraTransport
 import com.retweakeverything.osmoremote.core.FakeRoute
 import com.retweakeverything.osmoremote.core.InMemoryPairingStore
+import com.retweakeverything.osmoremote.core.NotApprovedException
 import com.retweakeverything.osmoremote.protocol.toHex
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -73,7 +74,7 @@ class ApplyPresetTest {
         fake.wifi.staleSessions = 2
         mgr.setClock(CameraClock(120, "Europe/Madrid") { 1_785_080_526L }) { asked++ }
         assertEquals("camera approval, then Wi-Fi", 2, asked)
-        assertTrue(fake.dumlReceived.any { it.cmdSet == 0x02 && it.cmdId == 0x54 && it.payload.size == 9 })
+        assertTrue(fake.dumlReceived.any { it.cmdSet == 0x00 && it.cmdId == 0x4A && it.payload.size == 7 })
         // The remote works again afterwards.
         mgr.startRecording()
         assertTrue(mgr.status.value!!.isCapturing)
@@ -159,6 +160,24 @@ class ApplyPresetTest {
         fun operations() = fake.dumlReceived.filter { it.cmdId == 0x8E && it.payload[2].toInt() == 0x2F }.map { it.payload[6].toInt() }
         assertEquals("save and load, then refused, delete, save, load", listOf(0, 3, 0, 2, 0, 3), operations())
         assertEquals(setOf(1), fake.savedSlots)
+        mgr.disconnect()
+    }
+
+    @Test fun aMissedApprovalChangesNothing() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { appProtocol = true }
+        val mgr = connect(fake)
+        mgr.storeAll(DefaultPresets.all) {}
+        fake.needsApproval = true
+        fake.missedApprovals = 1
+        val joins = fake.wifi.joins
+        try {
+            mgr.storeAll(DefaultPresets.all.map { it.copy(kelvin = 5000) }) {}
+            fail("expected NotApprovedException")
+        } catch (e: NotApprovedException) {
+            assertEquals("it must not go on without approval", joins, fake.wifi.joins)
+        }
+        assertEquals(setOf(1, 2, 3, 4, 5), fake.savedSlots)
+        assertTrue("the remote must come back", mgr.ready.value)
         mgr.disconnect()
     }
 

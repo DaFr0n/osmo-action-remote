@@ -77,9 +77,7 @@ class DumlSession(
             1 -> Unit
             2 -> {
                 onApprovalNeeded()
-                if (withTimeoutOrNull(APPROVAL_MS) { approved.await() } != true) {
-                    throw CommandException("settings access was not approved on the camera")
-                }
+                if (withTimeoutOrNull(APPROVAL_MS) { approved.await() } != true) throw NotApprovedException()
             }
             else -> throw CommandException("the camera refused settings access (code $code)")
         }
@@ -102,7 +100,12 @@ class DumlSession(
         if (f.isResponse) {
             pending[f.seq]?.complete(f.payload)
         } else if (f.isRequest && f.receiver == DumlCommands.APP) {
-            if (f.cmdSet == 0x07 && f.cmdId == 0x46) approved.complete(f.payload.firstOrNull()?.toInt() != 0)
+            if (f.cmdSet == 0x07 && f.cmdId == 0x46) {
+                // 1 is accepted. The camera also sends this when its request times out after 20 seconds.
+                val answer = f.payload.firstOrNull()?.toInt()
+                logger.log("approval on the camera: $answer")
+                approved.complete(answer == 1)
+            }
             scope.launch { runCatching { write(f.reply(if (f.cmdSet == 0x00 && f.cmdId == 0x81) DEVICE_INFO else f.payload).encode()) } }
         }
     }

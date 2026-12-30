@@ -45,6 +45,9 @@ sealed interface ConnectionState {
 /** A time to give the camera. [epochSeconds] is read at the moment of sending. */
 class CameraClock(val utcOffsetMinutes: Int, val zoneId: String, val epochSeconds: () -> Long)
 
+/** Prompt while the camera waits for the user to accept this app on its screen. */
+const val ACCEPT_ON_CAMERA = "Accept the request on the camera's screen"
+
 /**
  * Owns the lifetime of the connection to one camera: link + handshake, then
  * watches the link and reconnects with backoff when it drops unexpectedly.
@@ -336,7 +339,7 @@ class CameraConnectionManager(
         try {
             link = openAppLink(device)
             val d = DumlSession(link, linkScope, appIdentity(), logger)
-            d.pair { prompt("Accept the request on the camera's screen") }
+            d.pair { prompt(ACCEPT_ON_CAMERA) }
             return if (overWifi) withDatalink(d, linkScope, prompt, block) else block(d)
         } catch (e: TransportException) {
             throw CommandException("could not open the settings link: ${e.message}")
@@ -431,19 +434,31 @@ class CameraConnectionManager(
         val all = presets.filter { it.slot in 1..5 }.distinctBy { it.slot }.sortedBy { it.slot }
         val sent = mutableMapOf<Int, List<SettingResult>>()
         val checks = mutableMapOf<Int, List<SettingResult>>()
-        try {
-            var before = -1
-            while (ready.value && sent.size > before) {
-                before = sent.size
-                val rest = all.filter { it.slot !in sent }
-                if (rest.isEmpty()) break
+        var problem: CommandException? = null
+        var failures = 0
+        var before = -1
+        while (ready.value && (sent.size > before || problem != null)) {
+            before = sent.size
+            val rest = all.filter { it.slot !in sent }
+            if (rest.isEmpty()) break
+            problem = null
+            try {
                 storeTogether(rest, clock.takeIf { sent.isEmpty() }, sent, checks, progress, prompt)
+            } catch (e: NotApprovedException) {
+                if (sent.isEmpty()) throw e
+                problem = e
+                break
+            } catch (e: CommandException) {
+                logger.log("saving together stopped: ${e.message}")
+                problem = e
+                if (++failures == 2) break
             }
-        } catch (e: CommandException) {
-            logger.log("saving together stopped: ${e.message}")
         }
+        if (sent.isEmpty()) problem?.let { throw it }
 
-        val again = all.filter { p -> sent[p.slot]?.let { stored(p, it) } != true || checks[p.slot]?.isEmpty() != true }
+        // Only slots that were tried and turned out wrong. One that was never reached may well be fine, and
+        // saving it again would take it out of Quick Switch.
+        val again = all.filter { p -> sent[p.slot]?.let { !stored(p, it) || checks[p.slot].orEmpty().isNotEmpty() } == true }
         for (p in again) {
             if (!ready.value) break
             logger.log("C${p.slot} again, on its own")
@@ -456,11 +471,11 @@ class CameraConnectionManager(
             }
         }
         // What a slot holds matters more than whether it was saved just now.
-        val unchecked = again.filter { p -> sent[p.slot]?.let { stored(p, it) } == true }
+        val unchecked = all.filter { p -> p.slot !in checks && sent[p.slot]?.let { stored(p, it) } == true }
         if (unchecked.isNotEmpty() && ready.value) {
             try { withAppLink(prompt, overWifi = true) { d -> checkSlots(d, unchecked, checks) } } catch (e: CommandException) { logger.log("slots not checked: ${e.message}") }
         }
-        return all.map { p -> p to (sent[p.slot] ?: listOf(SettingResult("Save to C${p.slot}", false, "the camera is gone"))) + checks[p.slot].orEmpty() }
+        return all.map { p -> p to (sent[p.slot] ?: listOf(SettingResult("Save to C${p.slot}", false, problem?.message ?: "not reached, try again"))) + checks[p.slot].orEmpty() }
     }
 
     private fun stored(p: Preset, results: List<SettingResult>) = results.any { it.name == "Save to C${p.slot}" && it.ok }
@@ -655,6 +670,7 @@ class CameraConnectionManager(
     /** Null on success, otherwise the reason. */
     private suspend fun sendClock(d: SettingsChannel, clock: CameraClock): String? {
         var problem = "no answer"
+        var close = false
         // Read the time only now: opening the link may have taken a minute.
         for (r in DumlCommands.clockCommands(clock.epochSeconds(), clock.utcOffsetMinutes, clock.zoneId)) {
             val code = d.request(r, attempts = 1)?.firstOrNull()?.toInt()?.and(0xFF) ?: continue
@@ -663,10 +679,12 @@ class CameraConnectionManager(
             val shown = d.request(DumlCommands.getClock(), attempts = 1)?.let { DumlCommands.clockValue(it) } ?: return null
             val off = shown - (clock.epochSeconds() + clock.utcOffsetMinutes * 60L)
             logger.log("camera clock is ${off}s from the time sent")
-            if (off in -CLOCK_TOLERANCE_S..CLOCK_TOLERANCE_S) return null
+            // An Action 4 accepts some of these without acting on them, which shows as a lag that stays the same.
+            if (off in -1..0) return null
+            if (off in -CLOCK_TOLERANCE_S..CLOCK_TOLERANCE_S) close = true
             problem = "accepted, but the camera's clock did not change"
         }
-        return problem
+        return if (close) null else problem
     }
 
     override suspend fun sleep() {

@@ -18,7 +18,7 @@ class DumlTest {
     @Test fun clockAsLocalTime() {
         val t = 1_798_628_730L // 2026-12-30 11:05:30 UTC
         assertEquals("ea070c1e0b051e", DumlCommands.localTime(t, 0).toHex())
-        assertEquals("ea070c1e0c051e3c00", DumlCommands.clockCommands(t, 60, "Europe/Paris")[1].payload.toHex())
+        assertEquals("ea070c1e0c051e3c00", DumlCommands.clockCommands(t, 60, "Europe/Paris")[2].payload.toHex())
     }
 
     /** Replies recorded from an Action 4. */

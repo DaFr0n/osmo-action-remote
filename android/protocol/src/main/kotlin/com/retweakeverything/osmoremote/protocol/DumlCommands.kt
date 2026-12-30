@@ -111,9 +111,9 @@ object DumlCommands {
         val offset = byteArrayOf(lo(utcOffsetMinutes).toByte(), hi(utcOffsetMinutes).toByte())
         return listOf(
             unixClock(epochSeconds, utcOffsetMinutes, zoneId),
-            DumlRequest(CAMERA, 0x02, 0x54, local + offset), // Mimo to a Pocket 2
+            DumlRequest(SYSTEM, 0x00, 0x4A, local), // DJI's older drones; the one that moves an Action 4's clock
+            DumlRequest(CAMERA, 0x02, 0x54, local + offset), // Mimo to a Pocket 2; an Action 4 accepts it without effect
             DumlRequest(CAMERA, 0x02, 0x54, local),
-            DumlRequest(SYSTEM, 0x00, 0x4A, local), // DJI's older drones
             DumlRequest(CAMERA, 0x00, 0x4A, local),
         )
     }

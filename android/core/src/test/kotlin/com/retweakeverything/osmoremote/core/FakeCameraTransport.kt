@@ -92,6 +92,8 @@ class FakeCameraTransport(
     var appLinksOpened = 0
     var refuseAppLinks = 0
     var needsApproval = false
+    /** The user does not react, and the camera gives up. */
+    var missedApprovals = 0
     val params = mutableMapOf(0x00 to 0, 0x08 to 0, 0x09 to 2, 0x0F to 7, 0x33 to 0, 0x34 to 0)
     private var sharpness = 0
     private var denoise = 0
@@ -227,13 +229,14 @@ class FakeCameraTransport(
                 answer(0, if (needsApproval) 2 else 1)
                 if (needsApproval) jobs += scope.launch {
                     delay(1_000)
-                    emitChunked(DumlFrame(0x07, 0x02, 9, DumlFrame.FLAG_REQUEST, 0x07, 0x46, byteArrayOf(1)).encode())
+                    emitChunked(DumlFrame(0x07, 0x02, 9, DumlFrame.FLAG_REQUEST, 0x07, 0x46, byteArrayOf(if (missedApprovals-- > 0) 2 else 1)).encode())
                 }
             }
             f.cmdSet == 0x07 && f.cmdId == 0x07 -> text("OsmoAction4-TEST")
             f.cmdSet == 0x07 && f.cmdId == 0x0E -> text("secret12")
             f.cmdSet == 0x00 && f.cmdId == 0x6A -> answer(0xE0) // seen on an Action 4
             f.cmdSet == 0x00 && f.cmdId == 0x99 -> { answer(0); if ("custom_mode_params" in String(f.payload, Charsets.US_ASCII)) emit(slotList()) }
+            f.cmdSet == 0x00 && f.cmdId == 0x4A -> { if (clockWorks) clock = f.payload.copyOf(7); answer(0) }
             f.cmdSet != 0x02 -> answer(0)
             f.cmdId in refusedCommands -> answer(0xE0)
             f.cmdId == 0x42 -> answer(0xE1) // already Normal, seen on an Action 4
@@ -244,7 +247,7 @@ class FakeCameraTransport(
             f.cmdId == 0x44 -> { denoise = b[0]; answer(0) }
             f.cmdId == 0x39 -> answer(0, sharpness)
             f.cmdId == 0x45 -> answer(0, denoise)
-            f.cmdId == 0x54 -> { if (clockWorks) clock = f.payload.copyOf(7); answer(0) }
+            f.cmdId == 0x54 -> answer(0) // accepted without effect, as on an Action 4
             f.cmdId == 0xE1 && modeBusy-- > 0 -> answer(0xE1) // seen on an Action 4
             f.cmdId == 0xE1 -> if (modeOverWifi) { modeCode = b[0]; customMode = 0; answer(0) } else answer(0xE0)
             f.cmdId == 0x55 -> emit(f.reply(byteArrayOf(0) + clock + byteArrayOf(0, 0)).encode())

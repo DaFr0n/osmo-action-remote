@@ -70,7 +70,7 @@ class Settings(context: Context) {
 
     /** Set the camera's clock from the phone on connecting. */
     var sayPresetNames: Boolean
-        get() = prefs.getBoolean("say_preset_names", true)
+        get() = prefs.getBoolean("say_preset_names", false)
         set(v) = prefs.edit().putBoolean("say_preset_names", v).apply()
 
     var autoClock: Boolean

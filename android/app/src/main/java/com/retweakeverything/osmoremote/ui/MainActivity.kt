@@ -1,5 +1,6 @@
 package com.retweakeverything.osmoremote.ui
 
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.vector.ImageVector
 import android.Manifest
@@ -158,6 +159,13 @@ class MainActivity : ComponentActivity() {
                     null -> Unit
                 }
             }
+            val accept by vm.acceptOnCamera.collectAsStateWithLifecycle()
+            if (accept) AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Accept on the camera") },
+                text = { Text("The camera is asking whether to allow this app. Accept it on the camera's screen now: the request disappears after 20 seconds.") },
+                confirmButton = {},
+            )
             (state as? ConnectionState.AwaitingConfirmation)?.let {
                 Box(Modifier.safeDrawingPadding()) { PairingOverlay(it) { vm.disconnect() } }
             }
