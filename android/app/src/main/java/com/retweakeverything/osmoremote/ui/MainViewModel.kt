@@ -7,6 +7,7 @@ import com.retweakeverything.osmoremote.AppContainer
 import com.retweakeverything.osmoremote.core.CameraDevice
 import com.retweakeverything.osmoremote.core.ConnectionState
 import com.retweakeverything.osmoremote.core.DiscoveredCamera
+import com.retweakeverything.osmoremote.core.preset.Preset
 import com.retweakeverything.osmoremote.core.workflow.Templates
 import com.retweakeverything.osmoremote.core.workflow.Workflow
 import com.retweakeverything.osmoremote.core.workflow.WorkflowJson
@@ -27,6 +28,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     val status = c.connection.status
     val runState = c.runner.state
     val userWorkflows = c.workflows.workflows
+    val presets = c.presets.presets
     val templates: List<Workflow> = Templates.all
     val logs = c.logger.lines
     val bluetoothOn = c.bluetooth.enabled
@@ -134,6 +136,27 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     fun wakeCamera() = command("Waking") {
         c.connection.wake()
         say("Camera is awake")
+    }
+
+    // ---- presets ----
+
+    fun switchTo(preset: Preset) {
+        // A running workflow is sending its own commands; do not interleave with it.
+        if (c.runner.isRunning) { say("Stop the workflow before switching preset"); return }
+        command("Switching to ${preset.slotLabel}") {
+            if (preset.slot == 0) c.connection.setMode(preset.mode) else c.connection.selectCustomMode(preset.slot)
+            say("Camera is on ${preset.slotLabel}")
+        }
+    }
+
+    fun savePreset(preset: Preset) = viewModelScope.launch {
+        c.presets.save(preset)
+        say("Saved ${preset.slotLabel} in the app")
+    }
+
+    fun resetPresets() = viewModelScope.launch {
+        c.presets.reset()
+        say("Presets reset")
     }
 
     private fun command(label: String, block: suspend () -> Unit) {

@@ -13,6 +13,7 @@ import com.retweakeverything.osmoremote.core.bridge.BridgeRoute
 import com.retweakeverything.osmoremote.core.Logger
 import com.retweakeverything.osmoremote.core.workflow.WorkflowRunner
 import com.retweakeverything.osmoremote.data.PrefsPairingStore
+import com.retweakeverything.osmoremote.data.PresetRepository
 import com.retweakeverything.osmoremote.data.RouteOption
 import com.retweakeverything.osmoremote.data.RouteSelector
 import com.retweakeverything.osmoremote.data.Settings
@@ -77,6 +78,7 @@ class AppContainer(app: Application) {
     private val workflowScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val runner = WorkflowRunner(connection, workflowScope, logger = logger)
     val workflows = WorkflowRepository(app, Dispatchers.IO)
+    val presets = PresetRepository(app, Dispatchers.IO)
     val service = CameraServiceController(app, connection, runner, settings, scope)
 }
 
@@ -89,6 +91,7 @@ class OsmoApp : Application() {
         container = AppContainer(this)
         container.bluetooth.start()
         container.scope.launch { container.workflows.load() }
+        container.scope.launch { container.presets.load() }
         container.service.start()
     }
 }

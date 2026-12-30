@@ -76,6 +76,10 @@ reserved (4).
 Command responses start with a return code (0 = success). Record and photo
 commands are ignored while the camera is in playback.
 
+An Action 4 answered `0xE4` to the mode switch or recording that followed a photo
+in the "Photo + 2s clip" workflow. DJI does not document that code. The app treats
+it as "busy", waits for the photo to finish and retries for a few seconds.
+
 ## Status push `0x1D/0x02`
 
 | Offset | Field | Values |
@@ -84,10 +88,14 @@ commands are ignored while the camera is in playback.
 | 1 | camera status | `00` screen off, `01` idle, `02` playback, `03` recording or taking a photo, `05` pre-recording |
 | 2 | resolution | e.g. 95 = 2.7K 4:3; photo sizes 3/4 in Photo mode |
 | 3 | fps index | e.g. 2 = 25 fps; burst count in Photo mode |
+| 4 | stabilisation | `0` off, `1` RockSteady, `2` HorizonSteady, `3` RockSteady+, `4` HorizonBalancing (DJI docs) |
 | 5 | record time (u16, s) | counts up while recording |
+| 11 | timelapse interval (u16) | tenths of a second (DJI docs) |
+| 13 | timelapse duration (u16, s) | (DJI docs) |
 | 15 | free SD (u32, MB) | |
 | 19 | photos left (u32) | |
 | 23 | record time left (u32, s) | |
+| 27 | custom mode | `1`-`5` = C1-C5, `0` = none (DJI docs) |
 | 28 | power mode | `00` normal, `03` asleep |
 | 37 | battery % | |
 

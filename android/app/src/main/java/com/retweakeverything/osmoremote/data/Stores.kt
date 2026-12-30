@@ -3,6 +3,9 @@ package com.retweakeverything.osmoremote.data
 import android.content.Context
 import com.retweakeverything.osmoremote.core.CameraDevice
 import com.retweakeverything.osmoremote.core.PairingStore
+import com.retweakeverything.osmoremote.core.preset.DefaultPresets
+import com.retweakeverything.osmoremote.core.preset.Preset
+import com.retweakeverything.osmoremote.core.preset.PresetJson
 import com.retweakeverything.osmoremote.core.workflow.Workflow
 import com.retweakeverything.osmoremote.core.workflow.WorkflowJson
 import kotlinx.coroutines.CoroutineDispatcher
@@ -85,5 +88,28 @@ class WorkflowRepository(context: Context, private val io: CoroutineDispatcher) 
         tmp.writeText(WorkflowJson.encodeAll(next))
         if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
         _workflows.value = next
+    }
+}
+
+/** The preset cards, one per slot, persisted as one JSON file. Defaults apply until the first edit. */
+class PresetRepository(context: Context, private val io: CoroutineDispatcher) {
+    private val file = File(context.filesDir, "presets.json")
+    private val _presets = MutableStateFlow(DefaultPresets.all)
+    val presets: StateFlow<List<Preset>> = _presets
+
+    suspend fun load() = withContext(io) {
+        if (!file.exists()) return@withContext
+        runCatching { PresetJson.decodeAll(file.readText()) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { _presets.value = it }
+    }
+
+    suspend fun save(preset: Preset) = write(_presets.value.map { if (it.slot == preset.slot) preset else it })
+
+    suspend fun reset() = write(DefaultPresets.all)
+
+    private suspend fun write(next: List<Preset>) = withContext(io) {
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        tmp.writeText(PresetJson.encodeAll(next))
+        if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        _presets.value = next
     }
 }

@@ -5,6 +5,7 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.HourglassEmpty
@@ -29,6 +30,7 @@ object AppIcons {
     val connect: ImageVector = Icons.Rounded.Bluetooth
     val remote: ImageVector = Icons.Rounded.SettingsRemote
     val workflows: ImageVector = Icons.AutoMirrored.Rounded.ViewList
+    val presets: ImageVector = Icons.Rounded.Bookmarks
     val camera: ImageVector = Icons.Rounded.CameraAlt
 
     fun mode(mode: CameraMode?): ImageVector = when (mode) {

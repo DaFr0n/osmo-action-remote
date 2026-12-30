@@ -38,7 +38,8 @@ enum class CaptureState(val code: Int) {
 
 /**
  * Camera Status Push (0x1D/0x02). Offsets verified live on the Action 5 Pro
- * (battery drift, record timer, SD drain, mode switch all observed).
+ * (battery drift, record timer, SD drain, mode switch all observed). The
+ * stabilisation, timelapse, custom mode and countdown fields follow DJI's docs.
  */
 data class CameraStatus(
     val modeCode: Int,
@@ -51,6 +52,14 @@ data class CameraStatus(
     val remainingRecordSeconds: Long,
     val sleeping: Boolean,
     val batteryPercent: Int,
+    /** 0 off, 1 RockSteady, 2 HorizonSteady, 3 RockSteady+, 4 HorizonBalancing. */
+    val eisMode: Int = 0,
+    /** Tenths of a second between timelapse frames. */
+    val timelapseIntervalTenths: Int = 0,
+    val timelapseDurationSeconds: Int = 0,
+    /** Active custom mode, 1-5 for C1-C5, or 0 when none is active. */
+    val customMode: Int = 0,
+    val photoCountdownMs: Long = 0,
 ) {
     val mode: CameraMode? get() = CameraMode.fromCode(modeCode)
     val modeLabel: String get() = mode?.label ?: "Mode 0x%02x".format(modeCode)
@@ -72,6 +81,12 @@ data class CameraStatus(
                 remainingRecordSeconds = payload.getU32(23),
                 sleeping = payload.getU8(28) == 3,
                 batteryPercent = payload.getU8(37),
+                eisMode = payload.getU8(4),
+                timelapseIntervalTenths = payload.getU16(11),
+                timelapseDurationSeconds = payload.getU16(13),
+                // DJI: treat illegal values as 0.
+                customMode = payload.getU8(27).takeIf { it in 1..5 } ?: 0,
+                photoCountdownMs = payload.getU32(31),
             )
         }
     }

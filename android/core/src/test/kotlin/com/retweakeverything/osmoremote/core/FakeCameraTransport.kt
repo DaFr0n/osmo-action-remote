@@ -38,6 +38,18 @@ class FakeCameraTransport(
     var capturing = false
     var modeCode = 0x01
     var sleeping = false
+
+    /** Exposure plus save time. While it lasts, other commands are refused with 0xE4, as on an Action 4. */
+    var photoMs = 0L
+    var photosTaken = 0
+    var customMode = 0
+
+    /** Custom modes Quick Switch steps through; 0 is a normal mode. */
+    var quickSwitch = listOf(0)
+
+    /** Models firmware where one press only opens the menu. */
+    var pressesPerStep = 1
+    private var presses = 0
     private var acked = false
     private var jobs = mutableListOf<Job>()
 
@@ -97,13 +109,16 @@ class FakeCameraTransport(
                 }
             }
             f.command == Command.RECORD_CONTROL -> {
+                if (photoMs > 0 && modeCode == 0x05) return onShutter(f)
                 val start = f.payload[4].toInt() == 0
                 capturing = start
                 reply(f, "00")
                 notify(statusFrame())
             }
             f.command == Command.MODE_SWITCH -> {
+                if (capturing && modeCode == 0x05) return reply(f, "e4")
                 modeCode = f.payload[4].toInt() and 0xFF
+                customMode = 0
                 reply(f, "00")
                 notify(statusFrame())
             }
@@ -112,7 +127,28 @@ class FakeCameraTransport(
                 reply(f, "00")
                 notify(statusFrame())
             }
+            f.command == Command.KEY_REPORT -> {
+                reply(f, "00")
+                if (!capturing && ++presses % pressesPerStep == 0) {
+                    customMode = quickSwitch[(quickSwitch.indexOf(customMode) + 1) % quickSwitch.size]
+                    notify(statusFrame())
+                }
+            }
             else -> reply(f, "00")
+        }
+    }
+
+    private fun onShutter(f: RsdkFrame) {
+        if (capturing) return reply(f, "e4")
+        reply(f, "00")
+        jobs += scope.launch {
+            delay(100)
+            capturing = true
+            notify(statusFrame())
+            delay(photoMs)
+            capturing = false
+            photosTaken++
+            notify(statusFrame())
         }
     }
 
@@ -129,6 +165,7 @@ class FakeCameraTransport(
         val p = ByteArray(38)
         p[0] = modeCode.toByte()
         p[1] = (if (capturing) 0x03 else 0x01).toByte()
+        p[27] = customMode.toByte()
         p[28] = (if (sleeping) 3 else 0).toByte()
         p[37] = 63
         return RsdkFrame(0x1D, 0x02, 0, CmdType.RESPONSE_NONE, payload = p)

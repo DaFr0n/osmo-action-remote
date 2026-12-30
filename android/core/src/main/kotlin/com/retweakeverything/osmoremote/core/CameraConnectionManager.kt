@@ -2,6 +2,7 @@ package com.retweakeverything.osmoremote.core
 
 import com.retweakeverything.osmoremote.protocol.CameraMode
 import com.retweakeverything.osmoremote.protocol.CameraStatus
+import com.retweakeverything.osmoremote.protocol.CaptureState
 import com.retweakeverything.osmoremote.protocol.Commands
 import com.retweakeverything.osmoremote.protocol.KeyCode
 import com.retweakeverything.osmoremote.protocol.RsdkFrame
@@ -49,6 +50,8 @@ class CameraConnectionManager(
     private val codeGenerator: () -> Int = { Random.nextInt(1000, 10000) },
     private val logger: Logger = Logger.NONE,
     private val wakeConfirmMs: Long = 10_000,
+    /** How long to keep retrying a command the camera refuses because it is busy. */
+    private val busyRetryMs: Long = 6_000,
 ) : CameraActions {
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     val state: StateFlow<ConnectionState> = _state
@@ -167,16 +170,37 @@ class CameraConnectionManager(
         return s
     }
 
+    /**
+     * Sends a command and requires a success reply. A camera that is still
+     * saving a photo or changing mode answers [BUSY]; the command was refused,
+     * so sending it again is safe.
+     */
     private suspend fun ack(build: (CameraSession) -> RsdkFrame) {
-        val s = requireAwake()
-        val reply = try {
-            s.sendAwait(build(s))
-        } catch (e: CommandException) {
-            if (_state.value !is ConnectionState.Ready) throw CameraUnavailableException(e.message ?: "")
-            throw e
+        var waited = 0L
+        while (true) {
+            val s = requireAwake()
+            val reply = try {
+                s.sendAwait(build(s))
+            } catch (e: CommandException) {
+                if (_state.value !is ConnectionState.Ready) throw CameraUnavailableException(e.message ?: "")
+                throw e
+            }
+            val code = Commands.returnCode(reply)
+            if (code == null || code == 0) return
+            val playback = status.value?.captureState == CaptureState.PLAYBACK
+            if (code != BUSY || playback || waited >= busyRetryMs) {
+                throw CommandException(
+                    when {
+                        playback -> "leave playback on the camera first (error 0x%02x)".format(code)
+                        code == BUSY -> "camera is busy or cannot do that right now (error 0xe4)"
+                        else -> "camera returned error 0x%02x".format(code)
+                    },
+                )
+            }
+            logger.log("camera busy (0xe4), retrying")
+            delay(BUSY_BACKOFF_MS)
+            waited += BUSY_BACKOFF_MS
         }
-        val code = Commands.returnCode(reply)
-        if (code != null && code != 0) throw CommandException("camera returned error 0x%02x".format(code))
     }
 
     override suspend fun startRecording() {
@@ -189,9 +213,15 @@ class CameraConnectionManager(
         awaitStatus(3_000) { !it.isCapturing }
     }
 
+    /** Returns once the photo is taken, so a long exposure is not cut across by the next command. */
     override suspend fun takePhoto() {
+        val before = status.value
         ack { Commands.recordControl(it.next(), start = true, deviceId = it.deviceId) }
-        awaitStatus(3_000) { !it.isCapturing }
+        // The ack only means the shutter was accepted. Status still reads idle until the
+        // exposure starts, so wait for it to start (after any self-timer) and then to end.
+        val countdown = (before?.photoCountdownMs ?: 0).coerceIn(0, MAX_COUNTDOWN_MS)
+        awaitStatus(PHOTO_START_MS + countdown) { it.isCapturing || it.remainingPhotos != before?.remainingPhotos }
+        awaitStatus(PHOTO_FINISH_MS) { !it.isCapturing }
     }
 
     override suspend fun setMode(mode: CameraMode) {
@@ -202,6 +232,51 @@ class CameraConnectionManager(
     override suspend fun highlight() {
         val s = requireAwake()
         s.sendOptional(Commands.keyReport(s.next(), KeyCode.QS))
+    }
+
+    /**
+     * Switches to custom mode C[slot] by pressing Quick Switch until the camera
+     * reports it. The protocol has no direct command for this, so it only
+     * reaches modes ticked in the camera's Quick Switch list.
+     */
+    suspend fun selectCustomMode(slot: Int) {
+        require(slot in 1..5) { "slot must be 1-5" }
+        requireAwake()
+        val start = status.value ?: throw CameraUnavailableException("no status from the camera yet")
+        // While recording, the same key adds a highlight instead.
+        if (start.isCapturing) throw CommandException("stop recording before switching preset")
+        if (start.captureState == CaptureState.PLAYBACK) throw CommandException("leave playback on the camera first")
+        if (start.customMode == slot) return
+
+        val seen = mutableSetOf(start.customMode to start.modeCode)
+        // Some firmware uses the first press only to open the Quick Switch menu,
+        // so press more times in a row when a press changes nothing.
+        var burst = 1
+        repeat(MAX_QS_STEPS) {
+            val before = status.value ?: throw CameraUnavailableException()
+            val s = requireAwake()
+            if (before.isCapturing) throw CommandException("stop recording before switching preset")
+            repeat(burst) { i ->
+                if (i > 0) delay(QS_BURST_GAP_MS)
+                s.sendOptional(Commands.keyReport(s.next(), KeyCode.QS))
+            }
+            val now = withTimeoutOrNull(QS_SETTLE_MS) {
+                status.first { it != null && (it.customMode != before.customMode || it.modeCode != before.modeCode) }
+            }
+            if (now == null) {
+                if (++burst > MAX_QS_BURST) throw CommandException("the camera did not react to Quick Switch")
+                return@repeat
+            }
+            // The two values can arrive in separate pushes; let them settle.
+            delay(QS_CONFIRM_MS)
+            val settled = status.value ?: now
+            logger.log("quick switch: custom mode ${settled.customMode}, mode ${settled.modeLabel}")
+            if (settled.customMode == slot) return
+            if (!seen.add(settled.customMode to settled.modeCode)) {
+                throw CommandException("C$slot is not in the camera's Quick Switch list. Tick it on the camera, then try again.")
+            }
+        }
+        throw CommandException("could not reach C$slot with Quick Switch")
     }
 
     override suspend fun sleep() {
@@ -221,5 +296,20 @@ class CameraConnectionManager(
     /** Best effort: waits for the status push to reflect a change, never throws. */
     private suspend fun awaitStatus(timeoutMs: Long, predicate: (CameraStatus) -> Boolean) {
         withTimeoutOrNull(timeoutMs) { status.first { it != null && predicate(it) } }
+    }
+
+    private companion object {
+        /** Undocumented by DJI; seen on an Action 4 when switching mode while a photo is still being saved. */
+        const val BUSY = 0xE4
+        const val BUSY_BACKOFF_MS = 500L
+        const val PHOTO_START_MS = 2_000L
+        const val MAX_COUNTDOWN_MS = 15_000L
+        /** The longest exposure is 30 s; allow time to save it. */
+        const val PHOTO_FINISH_MS = 45_000L
+        const val MAX_QS_STEPS = 16
+        const val MAX_QS_BURST = 3
+        const val QS_BURST_GAP_MS = 250L
+        const val QS_SETTLE_MS = 2_500L
+        const val QS_CONFIRM_MS = 600L
     }
 }

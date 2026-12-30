@@ -23,6 +23,10 @@ can also wake the camera from sleep, which a phone cannot do by itself
 - **Remote**: record / stop, take photo (in Photo mode), highlight tags while
   recording, and direct mode selection (Video, Photo, Slow Motion, Timelapse,
   Hyperlapse, SuperNight).
+- **Presets**: editable cards for the camera's custom modes C1-C5 plus Photo.
+  Switch to one with Quick Switch, and see a warning when the mode, resolution,
+  frame rate, stabilisation or timelapse interval differs from the card. The
+  camera has no command to write a custom mode, so set the values there too.
 - **Sleep and wake**: put the camera to sleep and wake it again, from the
   Remote, the camera page, or a workflow. Waking needs the ESP32 relay.
 - **Two routes, same app**: the phone's own Bluetooth, or an ESP32 plugged in

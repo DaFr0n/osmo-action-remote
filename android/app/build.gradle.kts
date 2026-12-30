@@ -37,6 +37,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Installs beside the released app instead of clashing with its signature.
+            applicationIdSuffix = ".presets"
+            versionNameSuffix = "-presets"
+        }
         release {
             // R8 drops unused code and icons: about 45 MB down to a few MB.
             isMinifyEnabled = true

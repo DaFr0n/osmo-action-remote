@@ -39,15 +39,17 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.retweakeverything.osmoremote.OsmoApp
 import com.retweakeverything.osmoremote.core.ConnectionState
+import com.retweakeverything.osmoremote.core.preset.Preset
 import com.retweakeverything.osmoremote.core.workflow.RunState
 import com.retweakeverything.osmoremote.core.workflow.Workflow
 
-private enum class Tab(val icon: ImageVector, val label: String) { CONNECT(AppIcons.connect, "Connect"), REMOTE(AppIcons.remote, "Remote"), WORKFLOWS(AppIcons.workflows, "Workflows") }
+private enum class Tab(val icon: ImageVector, val label: String) { CONNECT(AppIcons.connect, "Connect"), REMOTE(AppIcons.remote, "Remote"), PRESETS(AppIcons.presets, "Presets"), WORKFLOWS(AppIcons.workflows, "Workflows") }
 
 private sealed interface Overlay {
     data object Manage : Overlay
     data object Log : Overlay
     data class Editor(val workflow: Workflow) : Overlay
+    data class PresetEditor(val preset: Preset) : Overlay
 }
 
 class MainActivity : ComponentActivity() {
@@ -136,6 +138,7 @@ class MainActivity : ComponentActivity() {
                             onEnableBluetooth = requestEnable,
                         ) { overlay = Overlay.Manage }
                         Tab.REMOTE -> RemoteScreen(vm) { tab = Tab.CONNECT }
+                        Tab.PRESETS -> PresetsScreen(vm) { overlay = Overlay.PresetEditor(it) }
                         Tab.WORKFLOWS -> WorkflowsScreen(
                             vm,
                             onEdit = { overlay = Overlay.Editor(it) },
@@ -151,6 +154,7 @@ class MainActivity : ComponentActivity() {
                     Overlay.Manage -> ManageScreen(vm, onShowLog = { overlay = Overlay.Log }) { overlay = null }
                     Overlay.Log -> LogScreen(vm, onShare = { share("Osmo Remote log", it) }) { overlay = Overlay.Manage }
                     is Overlay.Editor -> EditorScreen(o.workflow, onSave = { vm.save(it); overlay = null }) { overlay = null }
+                    is Overlay.PresetEditor -> PresetEditorScreen(o.preset, onSave = { vm.savePreset(it); overlay = null }) { overlay = null }
                     null -> Unit
                 }
             }

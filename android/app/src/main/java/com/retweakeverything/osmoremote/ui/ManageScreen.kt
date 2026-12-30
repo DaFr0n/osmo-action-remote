@@ -44,6 +44,7 @@ fun ManageScreen(vm: MainViewModel, onShowLog: () -> Unit, onClose: () -> Unit) 
     val auto by vm.autoReconnect.collectAsStateWithLifecycle()
     val keep by vm.keepAlive.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val route by vm.route.collectAsStateWithLifecycle()
     val ready = state as? ConnectionState.Ready
     val device = state.device ?: vm.lastDevice()
     var confirmSleep by remember { mutableStateOf(false) }
@@ -90,7 +91,12 @@ fun ManageScreen(vm: MainViewModel, onShowLog: () -> Unit, onClose: () -> Unit) 
     if (confirmSleep) AlertDialog(
         onDismissRequest = { confirmSleep = false },
         title = { Text("Put the camera to sleep?") },
-        text = { Text("If waking from this app does not work on your setup, press the camera's power button.") },
+        text = {
+            Text(
+                if (route.needsPhoneBluetooth) "This phone most likely cannot wake it again. You will need to press the camera's power button."
+                else "If waking from this app does not work on your setup, press the camera's power button.",
+            )
+        },
         confirmButton = { TextButton(onClick = { confirmSleep = false; vm.sleepCamera() }) { Text("Sleep") } },
         dismissButton = { TextButton(onClick = { confirmSleep = false }) { Text("Cancel") } },
     )

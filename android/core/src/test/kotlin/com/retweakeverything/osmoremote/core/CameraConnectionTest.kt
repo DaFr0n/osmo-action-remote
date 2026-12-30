@@ -3,7 +3,9 @@ package com.retweakeverything.osmoremote.core
 import com.retweakeverything.osmoremote.protocol.CameraMode
 import com.retweakeverything.osmoremote.protocol.Command
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -163,5 +165,57 @@ class CameraConnectionTest {
         route = FakeRoute({ error("unused") }, id = "usb")
         assertEquals(false, store.isPaired(device.address))
         assertEquals(null, store.lastDevice())
+    }
+
+    @Test fun takePhotoWaitsForALongExposure() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { photoMs = 20_000 }
+        val mgr = CameraConnectionManager({ FakeRoute({ fake }) }, InMemoryPairingStore(), backgroundScope)
+        mgr.connect(device)
+        withTimeout(5_000) { mgr.ready.first { it } }
+        mgr.setMode(CameraMode.PHOTO)
+        repeat(3) { mgr.takePhoto() }
+        assertEquals(3, fake.photosTaken)
+        mgr.setMode(CameraMode.VIDEO)
+        assertEquals(CameraMode.VIDEO.code, fake.modeCode)
+        mgr.disconnect()
+    }
+
+    @Test fun busyCameraIsRetried() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { modeCode = CameraMode.PHOTO.code; capturing = true }
+        val mgr = CameraConnectionManager({ FakeRoute({ fake }) }, InMemoryPairingStore(), backgroundScope)
+        mgr.connect(device)
+        withTimeout(5_000) { mgr.ready.first { it } }
+        backgroundScope.launch { delay(2_000); fake.capturing = false }
+        mgr.setMode(CameraMode.VIDEO)
+        assertEquals(CameraMode.VIDEO.code, fake.modeCode)
+        mgr.disconnect()
+    }
+
+    @Test fun quickSwitchReachesACustomMode() = runTest {
+        for (presses in 1..2) {
+            val fake = FakeCameraTransport(backgroundScope).apply { quickSwitch = listOf(0, 1, 2, 3); pressesPerStep = presses }
+            val mgr = CameraConnectionManager({ FakeRoute({ fake }) }, InMemoryPairingStore(), backgroundScope)
+            mgr.connect(device)
+            withTimeout(5_000) { mgr.ready.first { it } }
+            withTimeout(2_000) { mgr.status.first { it != null } }
+            mgr.selectCustomMode(3)
+            assertEquals(3, fake.customMode)
+            mgr.disconnect()
+        }
+    }
+
+    @Test fun quickSwitchReportsAnUntickedCustomMode() = runTest {
+        val fake = FakeCameraTransport(backgroundScope).apply { quickSwitch = listOf(0, 1, 2) }
+        val mgr = CameraConnectionManager({ FakeRoute({ fake }) }, InMemoryPairingStore(), backgroundScope)
+        mgr.connect(device)
+        withTimeout(5_000) { mgr.ready.first { it } }
+        withTimeout(2_000) { mgr.status.first { it != null } }
+        try {
+            mgr.selectCustomMode(5)
+            fail("expected CommandException")
+        } catch (e: CommandException) {
+            assertTrue(e.message!!.contains("Quick Switch list"))
+        }
+        mgr.disconnect()
     }
 }
