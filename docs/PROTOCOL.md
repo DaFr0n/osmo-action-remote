@@ -211,9 +211,11 @@ Related discussion: [DJI issue #24](https://github.com/dji-sdk/Osmo-GPS-Controll
 ### Which remote the camera listens to
 
 Action 4, ESP32-C3, public address, identical adverts: it woke both times while
-linked to the ESP32, and ignored all four adverts while linked to the phone. Whether
-the open phone link or the identity of the last remote decides is not known. The
-app avoids both: the ESP32 connects, puts the camera to sleep and stays linked.
+linked to the ESP32, and ignored all four adverts while linked to the phone. The
+link itself is not needed: after the ESP32 had put the camera to sleep and then
+lost power, it still woke the camera once powered again. So what counts is which
+remote the camera was last linked to. The app therefore has the ESP32 connect and
+put the camera to sleep.
 
 ### Not a wake method
 
